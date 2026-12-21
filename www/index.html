@@ -9,8 +9,13 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <style>
-/* Design Read: personal game companion for one Torn player, glassmorphism over a Torn-like dark field, ENERGY 1 / RHYTHM 2 / MOTION 2 (owner asked for moving background color; it has a pause button and honors reduced motion).
-   Single fixed theme by owner request (no light/dark toggle). Glass is used on cards only, and the backdrop gradient exists so the blur has something to refract. */
+/* Design Read: personal game companion for one Torn player, glassmorphism over a dark Torn-like field, ENERGY 1 / RHYTHM 2 / MOTION 2.
+   Reasons (R-31):
+   - Single fixed theme by owner request (no light/dark toggle).
+   - Glassmorphism is owner-directed. Kept on the four content cards only, never on header, banner or dialogs (R-10 override recorded).
+   - The three blurred blobs exist so the glass has something to refract, and their hue encodes the player state (home green, flying teal/blue, abroad amber). Motion is the owner's request, has a pause button and honors reduced motion.
+   - Arial: Torn's own interface font, a system font with zero load time.
+   - Focal point: the flight countdown. One accent: green. Left stripe on cards removed (decoration, no information). */
 :root{--bg:#161a14;--glass:rgba(34,40,31,.58);--edge:rgba(255,255,255,.12);--tx:#eef1ea;--mu:#b4bcae;--ac:#8ccf3c;--wa:#f0a53a;--er:#ff7b6b;--r:10px}
 *{box-sizing:border-box}
 html{background:var(--bg)}
@@ -30,14 +35,19 @@ html,body{margin:0}
 body{font:15px/1.45 Arial,Helvetica,sans-serif;color:var(--tx);min-height:100vh;
 padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
 button,input{font:inherit;color:inherit}
-button{cursor:pointer;border:1px solid var(--edge);background:rgba(255,255,255,.08);padding:10px 14px;border-radius:6px;min-height:44px}
+a[href],button,label[for],label.ck,input[type=checkbox]{cursor:pointer}
+button:disabled,input:disabled,label.ck:has(input:disabled){cursor:not-allowed}
+button{border:1px solid var(--edge);background:rgba(255,255,255,.08);padding:10px 14px;border-radius:6px;min-height:44px}
 button:hover{background:rgba(255,255,255,.15)}button:active{transform:translateY(1px)}
-button:disabled{opacity:.45;cursor:not-allowed}
+button:disabled{opacity:.45}
 button.go{background:var(--ac);color:#10200a;border-color:transparent;font-weight:700}
-button.go:hover{background:#a1e055}
+button.go:hover,a.go:hover{background:#a1e055}
+a.go{display:block;text-decoration:none;text-align:center;padding:12px;border-radius:6px;background:var(--ac);color:#10200a;font-weight:700}
 :focus-visible{outline:2px solid var(--ac);outline-offset:2px}
 input[type=text],input[type=password]{width:100%;padding:11px 12px;min-height:44px;border-radius:6px;border:1px solid var(--edge);background:rgba(0,0,0,.35)}
+input[type=checkbox]{width:20px;height:20px;accent-color:var(--ac);flex:none}
 a{color:var(--ac)}
+fieldset{border:0;padding:0;margin:0}
 #bar{position:fixed;left:0;top:0;height:3px;width:0;background:var(--ac);z-index:9;transition:width .4s}
 #bar.on{width:70%}
 #net{display:none;background:var(--wa);color:#231500;padding:8px 14px;font-weight:700;text-align:center}
@@ -47,8 +57,8 @@ h1{font-size:20px;margin:0}
 .clocks{color:var(--mu);font-variant-numeric:tabular-nums}
 .clocks b{color:var(--tx)}
 .tools{display:flex;gap:8px;flex-wrap:wrap}
-main{max-width:1100px;margin:0 auto;padding:10px 16px 40px;display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr))}
-.card{background:var(--glass);backdrop-filter:blur(14px) saturate(1.2);-webkit-backdrop-filter:blur(14px) saturate(1.2);border:1px solid var(--edge);border-left:4px solid var(--ac);border-radius:var(--r);padding:16px;min-width:0}
+#main{max-width:1100px;margin:0 auto;padding:10px 16px 40px;display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr))}
+.card{background:var(--glass);backdrop-filter:blur(14px) saturate(1.2);-webkit-backdrop-filter:blur(14px) saturate(1.2);border:1px solid var(--edge);border-radius:var(--r);padding:16px;min-width:0}
 .card h2{font-size:13px;margin:0 0 10px;color:var(--mu);font-weight:700}
 .wide{grid-column:1/-1}
 .flight .big{font-size:clamp(34px,8vw,56px);font-weight:700;font-variant-numeric:tabular-nums;line-height:1.1}
@@ -67,7 +77,7 @@ ul.log li{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;padding:10px;
 @keyframes sh{to{background-position:-200% 0}}
 #setup{max-width:560px;margin:0 auto;padding:24px 16px;display:none}
 #setup .card{display:grid;gap:12px}
-label.ck{display:flex;gap:10px;align-items:center;min-height:36px}
+label.ck{display:flex;gap:10px;align-items:center;min-height:44px}
 .row{display:flex;gap:8px;flex-wrap:wrap}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
@@ -77,34 +87,34 @@ label.ck{display:flex;gap:10px;align-items:center;min-height:36px}
 <div id="bg" aria-hidden="true"><i></i><i></i><i></i></div>
 <div id="net" role="status">You are offline. Showing the last saved data.</div>
 
-<section id="setup" aria-labelledby="st">
+<main id="setup" aria-labelledby="st">
  <div class="card">
   <h1 id="st">Connect your Torn API key</h1>
-  <p class="msg">The key stays in this browser and is sent only to api.torn.com. Create a custom key first, then paste it below.</p>
+  <p class="msg">The key stays in this app and is sent only to api.torn.com. Create a custom key first, then paste it below.</p>
   <label for="ktitle">Key name</label>
   <input id="ktitle" type="text" value="Abroad Log" autocomplete="off">
-  <fieldset style="border:0;padding:0;margin:0">
+  <fieldset>
    <legend>Selections to include</legend>
    <label class="ck"><input type="checkbox" checked disabled> basic (required)</label>
    <label class="ck"><input type="checkbox" checked disabled> travel (required)</label>
    <label class="ck"><input type="checkbox" id="s-profile" checked> profile (life bar)</label>
    <label class="ck"><input type="checkbox" id="s-log" checked> log (abroad buy and sell history, needs Limited Access)</label>
   </fieldset>
-  <a id="gen" class="go" target="_blank" rel="noopener" style="text-decoration:none;text-align:center;padding:12px;border-radius:6px;background:var(--ac);color:#10200a;font-weight:700">Open Torn key page with these selections</a>
+  <a id="gen" class="go" target="_blank" rel="noopener">Open Torn key page with these selections</a>
   <label for="kin">Paste your API key</label>
   <input id="kin" type="password" autocomplete="off" spellcheck="false" placeholder="16 character key">
-  <button id="kgo" class="go">Verify and save</button>
+  <div class="row"><button id="kgo" class="go">Verify and save</button><button id="kx" hidden>Cancel</button></div>
   <div id="kmsg" class="msg" role="status" aria-live="polite" hidden></div>
  </div>
-</section>
+</main>
 
 <div id="app" hidden>
  <header>
   <h1>Abroad Log</h1>
   <div class="clocks"><b id="c1"></b> <span id="c1l"></span></div>
   <div class="tools">
-   <button id="tz" aria-pressed="false">Time: Local</button>
-   <button id="mo" aria-pressed="true">Motion: On</button>
+   <button id="tz">Time: Local</button>
+   <button id="mo">Motion: On</button>
    <button id="rf">Refresh</button>
    <button id="rk">Change key</button>
   </div>
@@ -121,13 +131,13 @@ var LS={g:function(k){try{return localStorage.getItem(k)}catch(e){return null}},
 var BASE={'Mexico':26,'Cayman Islands':35,'Canada':41,'Hawaii':134,'United Kingdom':159,'Argentina':167,'Switzerland':175,'Japan':225,'China':242,'UAE':271,'South Africa':297};
 var PLANES=[['Standard',1],['Airstrip',.7],['Private',.5],['Business Class',.3]];
 var ERR={2:'Incorrect key.',5:'Too many requests. Wait a minute.',8:'IP temporarily blocked by Torn.',9:'The Torn API is disabled right now.',16:'Key access level is too low for this data.',17:'Torn backend error. Try again shortly.'};
-var key=LS.g('key')||'',tz=LS.g('tz')||'local',data=null,at=0,arrival=0,timer=null,poll=null;
+var key=LS.g('key')||'',tz=LS.g('tz')||'local',data=null,at=0,arrival=0,timer=null,poll=null,lastR='';
 
 function esc(t){var d=document.createElement('div');d.textContent=String(t==null?'':t);return d.innerHTML}
 function busy(on){$('#bar').className=on?'on':'';$('#main').setAttribute('aria-busy',on?'true':'false');$('#rf').disabled=on||!navigator.onLine}
 async function call(base,sel,extra){
  var r=await fetch('https://api.torn.com/'+base+'/?selections='+sel+(extra||'')+'&key='+encodeURIComponent(key));
- var j=await r.json();
+ var j;try{j=await r.json()}catch(x){throw new Error('Unexpected reply from Torn. Try again shortly.')}
  if(j.error){var e=new Error(ERR[j.error.code]||j.error.error);e.code=j.error.code;throw e}
  return j}
 function fmt(ts,full){
@@ -145,17 +155,22 @@ function plane(t){
   if(best&&best[1]<90)return best[0]+' (est.)'}
  return 'Unknown'}
 
-function render(){
+function render(force){
  var m=$('#main');
- if(!data){m.innerHTML='<div class="card wide"><div class="sk"></div><div class="sk" style="width:60%"></div><div class="sk" style="width:80%"></div></div>';return}
- var b=data.basic||{},t=data.travel||{},st=b.status||data.status||{},p=data.profile||{},fl=t.time_left>0&&t.timestamp;
- arrival=fl?t.timestamp:0;document.body.dataset.state=fl?'flying':(st.state==='Abroad'?'abroad':'home');
+ if(!data){m.innerHTML='<div class="card wide"><div class="sk"></div><div class="sk" style="width:60%"></div><div class="sk" style="width:80%"></div></div>';lastR='';return}
+ var b=data.basic||{},t=data.travel||{},st=b.status||data.status||{},p=data.profile||{};
+ /* Time left is counted on the device clock from the moment the data was fetched, so a device clock that differs from Torn's cannot break the countdown or the alarms. */
+ var left=t.time_left-(Date.now()-at)/1000,fl=!!t.timestamp&&left>0;
+ arrival=fl?at/1000+t.time_left:0;document.body.dataset.state=fl?'flying':(st.state==='Abroad'?'abroad':'home');
+ /* Skip the redraw when only the countdown moved, so keyboard focus and taps are not wiped every poll. */
+ var rs=JSON.stringify(data,function(k,v){return k==='time_left'?undefined:v})+tz+fl;
+ if(!force&&rs===lastR)return;lastR=rs;
  var h='';
  h+='<section class="card flight wide" aria-labelledby="fh"><h2 id="fh">Flight</h2>';
  if(fl){
   var rt=2*(t.timestamp-t.departed);
   h+='<div class="route">'+(t.destination==='Torn'?'Returning to Torn':'Flying to '+esc(t.destination))+'</div>'
-   +'<div class="big" id="cd" aria-live="off">'+dur(t.timestamp-Date.now()/1000)+'</div>'
+   +'<div class="big" id="cd" aria-live="off">'+dur(left)+'</div>'
    +'<dl style="margin-top:12px"><dt>Lands</dt><dd id="eta">'+fmt(t.timestamp,true)+'</dd>'
    +'<dt>Departed</dt><dd>'+fmt(t.departed,true)+'</dd><dt>Plane</dt><dd>'+esc(plane(t))+'</dd>'
    +'<dt>Round trip at this speed</dt><dd>'+dur(rt)+'</dd></dl>';
@@ -183,7 +198,7 @@ function render(){
 
  h+='<section class="card wide" aria-labelledby="ah"><h2 id="ah">Arrival alerts</h2>';
  if(!NP)h+='<div class="msg">Alerts run inside the Android app. This browser copy cannot schedule them.</div>';
- else{h+='<fieldset style="border:0;padding:0;margin:0"><legend>Notify me before landing</legend><div class="row">'+IV.map(function(m){return '<label class="ck"><input type="checkbox" class="iv" value="'+m+'"'+(sel.indexOf(m)>-1?' checked':'')+'> '+(m?m+' min':'On landing')+'</label>'}).join('')+'</div></fieldset><div class="row" style="margin:10px 0"><button id="nperm">Allow notifications</button><button id="ntest">Send test in 5 s</button></div><div id="nstat" class="msg" role="status"></div>'}
+ else{h+='<fieldset><legend>Notify me before landing</legend><div class="row">'+IV.map(function(m){return '<label class="ck"><input type="checkbox" class="iv" value="'+m+'"'+(sel.indexOf(m)>-1?' checked':'')+'> '+(m?m+' min':'On landing')+'</label>'}).join('')+'</div></fieldset><div class="row" style="margin:10px 0"><button id="nperm">Allow notifications</button><button id="ntest">Send test in 5 s</button></div><div id="nstat" class="msg" role="status"></div>'}
  h+='</section>';
  m.innerHTML=h;stat()}
 
@@ -191,23 +206,31 @@ function tick(){
  var n=new Date(),T=tz==='tct';
  $('#c1').textContent=new Intl.DateTimeFormat('en-GB',{hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false,timeZone:T?'UTC':undefined}).format(n);
  $('#c1l').textContent=T?'TCT':'local';
- if(arrival){var s=arrival-Date.now()/1000,c=$('#cd');if(c)c.textContent=dur(s);if(s<=-1){arrival=0;load()}}}
+ if(arrival){var s=arrival-Date.now()/1000,c=$('#cd');if(c)c.textContent=dur(s);
+  if(s<=-1){arrival=0;render(true);load()}}}
 
 async function load(){
  if(!key)return;
  if(!navigator.onLine){var c=LS.g('cache');if(c&&!data){var o=JSON.parse(c);data=o.d;at=o.t;render()}return}
- busy(true);
+ busy(true);var t0=Date.now();
  try{
-  var sel=['basic','travel'];if(LS.g('sp')!=='0')sel.push('profile');
-  var j=await call('user',sel.join(','));
+  var sel2=['basic','travel'];if(LS.g('sp')!=='0')sel2.push('profile');
+  var j=await call('user',sel2.join(','));
   if(LS.g('sl')!=='0'){try{var l=await call('user','log','&limit=100');j.log=l.log||{}}catch(e){if(e.code===16)j.log='denied';else throw e}}
-  data=j;at=Date.now();LS.s('cache',JSON.stringify({d:j,t:at}));render();plan();
+  data=j;at=t0;LS.s('cache',JSON.stringify({d:j,t:at}));
+  var f=$('#fail');if(f)f.remove();
+  render();plan();
  }catch(e){
-  if(!data)$('#main').innerHTML='<div class="card wide"><div class="msg err" role="alert">'+esc(e.message||'Could not reach Torn.')+'</div></div>';
-  else $('#main').insertAdjacentHTML('afterbegin','<div class="card wide"><div class="msg err" role="alert">Refresh failed: '+esc(e.message)+'. Showing data from '+fmt(at/1000,true)+'.</div></div>');
+  var em=esc(e.message||'Could not reach Torn.');
+  if(!data)$('#main').innerHTML='<div class="card wide"><div class="msg err" role="alert">'+em+'</div></div>';
+  else{var f2=$('#fail');if(f2)f2.remove();
+   $('#main').insertAdjacentHTML('afterbegin','<div id="fail" class="card wide"><div class="msg err" role="alert">Refresh failed: '+em+'. Showing data from '+fmt(at/1000,true)+'.</div></div>')}
  }finally{busy(false)}}
 
-function show(setup){$('#setup').style.display=setup?'block':'none';$('#app').hidden=setup;if(!setup){render();load();clearInterval(poll);poll=setInterval(function(){if(!document.hidden)load()},30000)}}
+function show(setup){
+ $('#setup').style.display=setup?'block':'none';$('#app').hidden=setup;lastR='';
+ if(setup){$('#kin').value='';$('#kmsg').hidden=true;$('#kx').hidden=!LS.g('key')}
+ else{render();load();clearInterval(poll);poll=setInterval(function(){if(!document.hidden)load()},30000)}}
 function link(){
  var u=['basic','travel'];if($('#s-profile').checked)u.push('profile');if($('#s-log').checked)u.push('log');
  $('#gen').href='https://www.torn.com/preferences.php#tab=api?&step=addNewKey&title='+encodeURIComponent($('#ktitle').value||'Abroad Log')+'&user='+u.join(',')}
@@ -217,21 +240,23 @@ $('#kgo').onclick=async function(){
  var k=$('#kin').value.trim();
  if(!/^[A-Za-z0-9]{16}$/.test(k)){msg('A Torn key has 16 letters and digits.',true);return}
  if(!navigator.onLine){msg('You are offline. Connect to the internet to verify the key.',true);return}
- var btn=this;btn.disabled=true;btn.textContent='Verifying...';busy(true);key=k;
+ var btn=this,old=LS.g('key');btn.disabled=true;btn.textContent='Verifying...';busy(true);key=k;
  try{
   var i=await call('key','info');
   var lvl=i.access_level||0;
-  var u=(i.selections&&i.selections.user)||[];
-  LS.s('key',k);LS.s('sl',lvl>=3?'1':'0');LS.s('sp','1');
-  msg('Verified: '+(i.access_type||'key')+'.'+(lvl<3?' The log needs Limited Access, so it will stay off.':''));
+  LS.s('key',k);
+  LS.s('sl',lvl>=3&&$('#s-log').checked?'1':'0');LS.s('sp',$('#s-profile').checked?'1':'0');
+  if(old!==k){LS.d('cache');data=null;at=0}
+  msg('Verified: '+(i.access_type||'key')+'.'+(lvl<3&&$('#s-log').checked?' The log needs Limited Access, so it will stay off.':''));
   setTimeout(function(){show(false)},700);
- }catch(e){key=LS.g('key')||'';msg(e.message||'Verification failed.',true)}
+ }catch(e){key=old||'';msg(e.message||'Verification failed.',true)}
  finally{btn.disabled=false;btn.textContent='Verify and save';busy(false)}};
+$('#kx').onclick=function(){key=LS.g('key')||'';show(false)};
 ['ktitle','s-profile','s-log'].forEach(function(id){var e=document.getElementById(id);e.addEventListener('input',link);e.addEventListener('change',link)});
 $('#rf').onclick=load;
 $('#rk').onclick=function(){clearInterval(poll);show(true)};
 $('#tz').onclick=function(){tz=tz==='tct'?'local':'tct';LS.s('tz',tz);sync();render()};
-function sync(){$('#tz').textContent='Time: '+(tz==='tct'?'TCT':'Local');$('#tz').setAttribute('aria-pressed',tz==='tct');tick()}
+function sync(){$('#tz').textContent='Time: '+(tz==='tct'?'TCT':'Local');tick()}
 function net(){$('#net').className=navigator.onLine?'':'on';$('#rf').disabled=!navigator.onLine;if(navigator.onLine&&key&&!$('#app').hidden)load()}
 window.addEventListener('online',net);window.addEventListener('offline',net);
 
@@ -240,15 +265,17 @@ try{sel=JSON.parse(LS.g('iv')||'[10,1,0]')}catch(e){sel=[10,1,0]}
 function stat(){var e=$('#nstat');if(!e)return;e.textContent='Notifications: '+(ps==='granted'?'allowed':ps==='denied'?'blocked in Android settings':'not allowed yet')+'. '+(nsch?nsch+' alert'+(nsch>1?'s':'')+' scheduled for this flight.':'No alerts scheduled.')}
 async function pstate(){if(!NP)return;try{ps=(await NP.checkPermissions()).display}catch(e){}stat()}
 async function chan(){await NP.createChannel({id:'flight',name:'Flight alerts',importance:4,visibility:1,vibration:true})}
-/* Alerts are exact local alarms keyed to the arrival timestamp from the API, so they fire with the app closed. They are re-planned on every sync. */
+/* Alerts are exact local alarms keyed to the arrival time, so they fire with the app closed. They are re-planned on every sync.
+   The permission state is part of the plan key, so granting it in Android settings and coming back schedules the alerts. */
 async function plan(){
  if(!NP)return;
- var t=data&&data.travel,k=(arrival||0)+'|'+(t&&t.destination)+'|'+sel.join();
+ await pstate();
+ var t=data&&data.travel,k=Math.round(arrival/15)+'|'+(t&&t.destination)+'|'+sel.join()+'|'+ps;
  if(k===sig)return;sig=k;
  try{
   var p=await NP.getPending(),old=p.notifications.filter(function(n){return n.id>=1000&&n.id<1100}).map(function(n){return{id:n.id}});
   if(old.length)await NP.cancel({notifications:old});
-  nsch=0;await pstate();
+  nsch=0;
   if(!arrival||ps!=='granted'){stat();return}
   await chan();
   var now=Date.now()/1000,tt=function(u){return new Intl.DateTimeFormat('en-GB',{hour:'2-digit',minute:'2-digit',hour12:false,timeZone:u}).format(new Date(arrival*1000))};
@@ -265,8 +292,8 @@ $('#main').addEventListener('click',async function(e){
   if(id==='ntest'){await pstate();if(ps!=='granted'){$('#nstat').textContent='Allow notifications first.';return}
    await chan();await NP.schedule({notifications:[{id:999,channelId:'flight',title:'Test alert',body:'Flight alerts are working.',schedule:{at:new Date(Date.now()+5000),allowWhileIdle:true}}]})}
  }catch(x){}});
-document.addEventListener('visibilitychange',function(){if(!document.hidden&&key&&!$('#app').hidden)load()});
-function mot(){var off=LS.g('mo')==='0';document.body.dataset.motion=off?'off':'on';$('#mo').textContent='Motion: '+(off?'Off':'On');$('#mo').setAttribute('aria-pressed',String(!off))}
+document.addEventListener('visibilitychange',function(){if(!document.hidden&&key&&!$('#app').hidden){load();plan()}});
+function mot(){var off=LS.g('mo')==='0';document.body.dataset.motion=off?'off':'on';$('#mo').textContent='Motion: '+(off?'Off':'On')}
 $('#mo').onclick=function(){LS.s('mo',LS.g('mo')==='0'?'1':'0');mot()};
 mot();pstate();
 link();sync();net();timer=setInterval(tick,1000);

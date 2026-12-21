@@ -22,3 +22,4 @@ Every update: edit, then `./release.sh "what changed"`. Download the new APK and
 ## Xiaomi settings for alerts
 
 Settings > Apps > Abroad Log: set Autostart on, Battery saver to No restrictions, Notifications on, and allow Alarms and reminders.
+Xiaomi: lock the app in Recents (long press its card, tap Lock) so HyperOS does not clear alarms.
