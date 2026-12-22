@@ -65,6 +65,27 @@ class Vm(app: Application) : AndroidViewModel(app) {
             Torn.call(k, "user", "log", "&limit=100")
         }
 
+    /** Item names, looked up one id at a time and cached, so the log shows "Xanax" instead of 206. */
+    private fun names(k: String, rows: List<LogRow>?): Map<Int, String> {
+        val out = HashMap<Int, String>()
+        if (rows == null) return out
+        var calls = 0
+        for (id in rows.map { it.item }.filter { it > 0 }.toSet()) {
+            val cached = st.str("item_$id", "")
+            if (cached.isNotEmpty()) { out[id] = cached; continue }
+            if (calls >= 8) continue
+            calls++
+            try {
+                val j = Torn.call(k, "torn/$id", "items")
+                val n = j.optJSONObject("items")?.optJSONObject(id.toString())?.optString("name") ?: ""
+                if (n.isNotEmpty()) { st.put("item_$id", n); out[id] = n }
+            } catch (e: Exception) {
+                // The log still works without names, it shows the item number instead.
+            }
+        }
+        return out
+    }
+
     private fun fetch(k: String, t0: Long): Snap {
         val sel = if (st.bool("sp", true)) "basic,travel,profile" else "basic,travel"
         val j = Torn.call(k, "user", sel)
@@ -77,7 +98,8 @@ class Vm(app: Application) : AndroidViewModel(app) {
                 if (e.code == 16) denied = true else throw e
             }
         }
-        return Torn.parse(j, lr, denied, t0)
+        val s = Torn.parse(j, lr, denied, t0)
+        return s.copy(names = names(k, s.log))
     }
 
     suspend fun refresh() {

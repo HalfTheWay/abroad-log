@@ -357,13 +357,13 @@ fun LogCard(sn: Snap, tct: Boolean) {
             sn.logDenied -> Note("Your key cannot read the log. Create a Limited Access key.", true)
             lg == null -> Note("Log is off. Change your key and include the log selection to see purchases and sales.")
             lg.isEmpty() -> Note("No abroad purchases or sales in the latest 100 log entries.")
-            else -> lg.forEach { LogItem(it, tct) }
+            else -> lg.forEach { LogItem(it, tct, sn.names) }
         }
     }
 }
 
 @Composable
-fun LogItem(r: LogRow, tct: Boolean) {
+fun LogItem(r: LogRow, tct: Boolean, names: Map<Int, String>) {
     val col = if (Regex("sell", RegexOption.IGNORE_CASE).containsMatchIn(r.title)) Wa
     else if (Regex("buy", RegexOption.IGNORE_CASE).containsMatchIn(r.title)) Ac else Tx
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(Color(0x47000000)).padding(10.dp)) {
@@ -371,7 +371,14 @@ fun LogItem(r: LogRow, tct: Boolean) {
             Text(r.title, color = col, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             Text(fmt(r.ts, tct))
         }
-        if (r.detail.isNotEmpty()) Text(r.detail, color = Mu, fontSize = 13.sp)
+        if (r.item > 0) {
+            val what = names[r.item] ?: "Item #${r.item}"
+            val price = if (r.each > 0) " @ " + money(r.each) else ""
+            Text("$what x${r.qty}$price", fontWeight = FontWeight.Medium)
+            val tail = (if (r.total > 0) "Total " + money(r.total) else "") + (if (r.area > 0) "  ·  Area ${r.area}" else "")
+            if (tail.isNotBlank()) Text(tail.trim(), color = Mu, fontSize = 13.sp)
+        }
+        if (r.extra.isNotEmpty()) Text(r.extra, color = Mu, fontSize = 13.sp)
     }
 }
 
