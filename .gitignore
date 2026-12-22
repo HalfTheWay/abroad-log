@@ -1,3 +1,7 @@
-node_modules
-android
+.gradle
+build
+local.properties
+.idea
 *.jks
+*.apk
+node_modules

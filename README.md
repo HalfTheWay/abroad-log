@@ -1,25 +1,19 @@
-# Abroad Log (Android APK)
+# Abroad Log (native Android, Kotlin + Jetpack Compose)
 
-Capacitor app. GitHub Actions builds and signs the APK. Termux only pushes code.
+GitHub Actions builds and signs the APK. Termux only pushes code.
 
-## One time setup (Termux)
+## Update
 
-    pkg install git gh -y
-    gh auth login
-    cd ~/abroad-log          # unzip here
-    git init -b main && git add -A && git commit -m "first"
-    gh repo create abroad-log --public --source=. --push
-    ./scripts/setup-signing.sh
-    gh workflow run "Build APK"
-
-Back up ~/abroadlog.jks and the printed password. The same key signs every build, so updates install over the old app.
-
-## Install and update
-
-First time: open the repo on GitHub, go to Releases, download abroad-log.apk on the phone and tablet, install it.
-Every update: edit, then `./release.sh "what changed"`. Download the new APK and install it over the old one. No uninstall.
+Edit, then `./release.sh "what changed"`. Download the new APK from Releases and install it over the old one. No uninstall.
 
 ## Xiaomi settings for alerts
 
-Settings > Apps > Abroad Log: set Autostart on, Battery saver to No restrictions, Notifications on, and allow Alarms and reminders.
-Xiaomi: lock the app in Recents (long press its card, tap Lock) so HyperOS does not clear alarms.
+Settings > Apps > Abroad Log: Autostart on, Battery saver set to No restrictions, Notifications on, Alarms and reminders allowed.
+Also lock the app in Recents (long press its card, tap Lock) so HyperOS does not clear alarms.
+
+## Layout
+
+- `app/src/main/java/app/abroadlog/Torn.kt`: API client, parsing, time formatting
+- `Alerts.kt`: exact alarms, notification channel, boot restore
+- `Vm.kt`: state and refresh logic
+- `Ui.kt`: Compose screens
