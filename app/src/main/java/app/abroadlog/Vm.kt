@@ -56,6 +56,15 @@ class Vm(app: Application) : AndroidViewModel(app) {
         else -> e.message ?: "Could not reach Torn."
     }
 
+    /** Only abroad buy (4201) and abroad sell (4211) entries, so other activity cannot push them out of the latest 100. */
+    private fun logCall(k: String): JSONObject =
+        try {
+            Torn.call(k, "user", "log", "&log=4201,4211&limit=100")
+        } catch (e: ApiError) {
+            if (e.code == 16) throw e
+            Torn.call(k, "user", "log", "&limit=100")
+        }
+
     private fun fetch(k: String, t0: Long): Snap {
         val sel = if (st.bool("sp", true)) "basic,travel,profile" else "basic,travel"
         val j = Torn.call(k, "user", sel)
@@ -63,7 +72,7 @@ class Vm(app: Application) : AndroidViewModel(app) {
         var denied = false
         if (st.bool("sl", true)) {
             try {
-                lr = Torn.call(k, "user", "log", "&limit=100")
+                lr = logCall(k)
             } catch (e: ApiError) {
                 if (e.code == 16) denied = true else throw e
             }
@@ -107,12 +116,11 @@ class Vm(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             ui.update { it.copy(verifying = true, setupMsg = null) }
             try {
-                val i = withContext(Dispatchers.IO) { Torn.call(k, "key", "info") }
-                val lvl = i.optInt("access_level")
+                withContext(Dispatchers.IO) { Torn.call(k, "key", "info") }
                 val old = st.str("key", "")
                 st.put("key", k)
                 st.put("sp", sp)
-                st.put("sl", lvl >= 3 && sl)
+                st.put("sl", sl)
                 ui.update {
                     it.copy(key = k, setup = false, verifying = false, snap = if (old == k) it.snap else null, error = null, setupMsg = null)
                 }
