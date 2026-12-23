@@ -70,7 +70,7 @@ class Vm(app: Application) : AndroidViewModel(app) {
         val out = HashMap<Int, String>()
         if (rows == null) return out
         var calls = 0
-        for (id in rows.map { it.item }.filter { it > 0 }.toSet()) {
+        for (id in rows.flatMap { it.items }.map { it.id }.filter { it > 0 }.toSet()) {
             val cached = st.str("item_$id", "")
             if (cached.isNotEmpty()) { out[id] = cached; continue }
             if (calls >= 8) continue
@@ -86,6 +86,30 @@ class Vm(app: Application) : AndroidViewModel(app) {
         return out
     }
 
+    /** Area numbers are Torn-internal. 5 = Japan was confirmed by the owner; the rest are learned from flights (see learn). */
+    private fun areas(rows: List<LogRow>?): Map<Int, String> {
+        if (st.str("area_5", "").isEmpty()) st.put("area_5", "Japan")
+        val out = HashMap<Int, String>()
+        if (rows == null) return out
+        for (a in rows.map { it.area }.filter { it > 0 }.toSet()) {
+            val n = st.str("area_$a", "")
+            if (n.isNotEmpty()) out[a] = n
+        }
+        return out
+    }
+
+    /** While flying out of Torn, the live status names the destination and the "Travel depart" log carries its number. Pair them once. */
+    private fun learn(k: String, t: Trip) {
+        if (t.dest == "Torn" || t.dest.isEmpty() || st.str("learn_${t.dep}", "") == "1") return
+        val lg = Torn.call(k, "user", "log", "&log=6000&limit=3").optJSONObject("log") ?: return
+        val e = lg.keys().asSequence().mapNotNull { lg.optJSONObject(it) }.maxByOrNull { it.optLong("timestamp") } ?: return
+        val d = e.optJSONObject("data") ?: return
+        if (d.optInt("origin") == 1 && d.optInt("destination") > 1 && e.optLong("timestamp") >= t.dep - 120) {
+            st.put("area_${d.optInt("destination")}", t.dest)
+        }
+        st.put("learn_${t.dep}", "1")
+    }
+
     private fun fetch(k: String, t0: Long): Snap {
         val sel = if (st.bool("sp", true)) "basic,travel,profile" else "basic,travel"
         val j = Torn.call(k, "user", sel)
@@ -99,7 +123,11 @@ class Vm(app: Application) : AndroidViewModel(app) {
             }
         }
         val s = Torn.parse(j, lr, denied, t0)
-        return s.copy(names = names(k, s.log))
+        val tr = s.trip
+        if (tr != null) {
+            try { learn(k, tr) } catch (e: Exception) { }
+        }
+        return s.copy(names = names(k, s.log), areas = areas(s.log))
     }
 
     suspend fun refresh() {

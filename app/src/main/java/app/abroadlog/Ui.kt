@@ -357,13 +357,13 @@ fun LogCard(sn: Snap, tct: Boolean) {
             sn.logDenied -> Note("Your key cannot read the log. Create a Limited Access key.", true)
             lg == null -> Note("Log is off. Change your key and include the log selection to see purchases and sales.")
             lg.isEmpty() -> Note("No abroad purchases or sales in the latest 100 log entries.")
-            else -> lg.forEach { LogItem(it, tct, sn.names) }
+            else -> lg.forEach { LogItem(it, tct, sn.names, sn.areas) }
         }
     }
 }
 
 @Composable
-fun LogItem(r: LogRow, tct: Boolean, names: Map<Int, String>) {
+fun LogItem(r: LogRow, tct: Boolean, names: Map<Int, String>, areas: Map<Int, String>) {
     val col = if (Regex("sell", RegexOption.IGNORE_CASE).containsMatchIn(r.title)) Wa
     else if (Regex("buy", RegexOption.IGNORE_CASE).containsMatchIn(r.title)) Ac else Tx
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(Color(0x47000000)).padding(10.dp)) {
@@ -371,13 +371,15 @@ fun LogItem(r: LogRow, tct: Boolean, names: Map<Int, String>) {
             Text(r.title, color = col, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             Text(fmt(r.ts, tct))
         }
-        if (r.item > 0) {
-            val what = names[r.item] ?: "Item #${r.item}"
-            val price = if (r.each > 0) " @ " + money(r.each) else ""
-            Text("$what x${r.qty}$price", fontWeight = FontWeight.Medium)
-            val tail = (if (r.total > 0) "Total " + money(r.total) else "") + (if (r.area > 0) "  ·  Area ${r.area}" else "")
-            if (tail.isNotBlank()) Text(tail.trim(), color = Mu, fontSize = 13.sp)
+        r.items.forEach { x ->
+            val what = if (x.id > 0) (names[x.id] ?: "Item #${x.id}") else "Item"
+            val q = if (x.qty > 0) " x${x.qty}" else ""
+            val price = if (x.each > 0) " @ " + money(x.each) else ""
+            Text("$what$q$price", fontWeight = FontWeight.Medium)
         }
+        val where = if (r.area > 0) (areas[r.area] ?: "Area ${r.area}") else r.place
+        val tail = (if (r.total > 0) "Total " + money(r.total) else "") + (if (where.isNotEmpty()) "  ·  $where" else "")
+        if (tail.isNotBlank()) Text(tail.trim(), color = Mu, fontSize = 13.sp)
         if (r.extra.isNotEmpty()) Text(r.extra, color = Mu, fontSize = 13.sp)
     }
 }
