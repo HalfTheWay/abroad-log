@@ -121,13 +121,24 @@ object Torn {
             .openConnection() as HttpURLConnection
         c.connectTimeout = 15000
         c.readTimeout = 15000
-        val txt = try {
-            val s = if (c.responseCode < 400) c.inputStream else c.errorStream
-            (s ?: throw IOException("Empty reply from Torn.")).bufferedReader().readText()
+        c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AbroadLog/2.1")
+        c.setRequestProperty("Accept", "application/json")
+        val reply = try {
+            val rc = c.responseCode
+            val s = if (rc < 400) c.inputStream else c.errorStream
+            rc to (s ?: throw IOException("Empty reply from Torn.")).bufferedReader().readText()
         } finally {
             c.disconnect()
         }
-        val j = try { JSONObject(txt) } catch (e: Exception) { throw ApiError(0, "Unexpected reply from Torn. Try again shortly.") }
+        val code = reply.first
+        val txt = reply.second
+        val body = txt.trim().removePrefix("\uFEFF")
+        val j = try {
+            JSONObject(body)
+        } catch (e: Exception) {
+            val head = body.replace(Regex("\\s+"), " ").take(80)
+            throw ApiError(0, "Unexpected reply from Torn (HTTP $code): " + (if (head.isEmpty()) "empty reply" else head))
+        }
         val er = j.optJSONObject("error")
         if (er != null) throw ApiError(er.optInt("code"), ERR[er.optInt("code")] ?: er.optString("error"))
         return j
