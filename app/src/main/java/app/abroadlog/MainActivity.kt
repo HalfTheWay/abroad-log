@@ -22,12 +22,14 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
         )
-        // Poll only while the app is on screen. Background polling comes in phase 2.
+        val st = Store(this)
+        if (st.key().isNotEmpty()) PollWorker.schedule(this, st.bool("bg", true))
+        // While the app is on screen it refreshes every 30 s (longer after failures). When closed, PollWorker takes over.
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 while (true) {
                     vm.refresh()
-                    delay(30_000)
+                    delay(vm.nextDelay())
                 }
             }
         }

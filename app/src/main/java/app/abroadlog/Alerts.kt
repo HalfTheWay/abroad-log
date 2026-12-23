@@ -5,28 +5,59 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
+import android.media.RingtoneManager
 import android.os.Build
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import java.util.concurrent.TimeUnit
 
 /** Exact local alarms keyed to the arrival time, so they fire with the app closed. Re-planned on every refresh. */
 object Alerts {
     const val CH = "flight"
+    const val CH_ALARM = "landing_alarm"
+    const val CH_LIVE = "flight_live"
+    private const val LIVE_ID = 2000
     val IV = listOf(30, 15, 10, 5, 2, 1, 0)
     private val HM = DateTimeFormatter.ofPattern("HH:mm")
 
     private fun prefs(c: Context) = c.getSharedPreferences("alerts", Context.MODE_PRIVATE)
     fun enabled(c: Context) = NotificationManagerCompat.from(c).areNotificationsEnabled()
+    fun flag(c: Context, k: String, d: Boolean) = prefs(c).getBoolean(k, d)
+    fun setFlag(c: Context, k: String, v: Boolean) { prefs(c).edit().putBoolean(k, v).apply() }
 
     fun channel(c: Context) {
-        val ch = NotificationChannelCompat.Builder(CH, NotificationManagerCompat.IMPORTANCE_HIGH)
-            .setName("Flight alerts").setVibrationEnabled(true).build()
-        NotificationManagerCompat.from(c).createNotificationChannel(ch)
+        val nm = NotificationManagerCompat.from(c)
+        nm.createNotificationChannel(
+            NotificationChannelCompat.Builder(CH, NotificationManagerCompat.IMPORTANCE_HIGH)
+                .setName("Flight alerts").setVibrationEnabled(true).build()
+        )
+        val attrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_ALARM)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
+        nm.createNotificationChannel(
+            NotificationChannelCompat.Builder(CH_ALARM, NotificationManagerCompat.IMPORTANCE_HIGH)
+                .setName("Landing alarm").setVibrationEnabled(true)
+                .setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM), attrs).build()
+        )
+        nm.createNotificationChannel(
+            NotificationChannelCompat.Builder(CH_LIVE, NotificationManagerCompat.IMPORTANCE_LOW)
+                .setName("Flight countdown").setVibrationEnabled(false).build()
+        )
     }
 
     private fun title(d: String, m: Int) = if (m > 0) "$d in $m min" else "Landed: $d"
@@ -37,9 +68,10 @@ object Alerts {
         return "Arrival $u TCT / $l local, $plane"
     }
 
-    private fun set(c: Context, id: Int, at: Long, title: String, body: String) {
+    private fun set(c: Context, id: Int, at: Long, title: String, body: String, ch: String) {
         val am = c.getSystemService(AlarmManager::class.java)
-        val i = Intent(c, AlertReceiver::class.java).putExtra("id", id).putExtra("t", title).putExtra("b", body)
+        val i = Intent(c, AlertReceiver::class.java)
+            .putExtra("id", id).putExtra("t", title).putExtra("b", body).putExtra("ch", ch)
         val pi = PendingIntent.getBroadcast(c, id, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         if (Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms())
             am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
@@ -56,13 +88,37 @@ object Alerts {
             )
             if (pi != null) { am.cancel(pi); pi.cancel() }
         }
+        NotificationManagerCompat.from(c).cancel(LIVE_ID)
     }
+
+    /** A countdown the system itself keeps ticking in the notification shade, so it works with the app closed. */
+    private fun postLive(c: Context, dest: String, text: String, arrMs: Long) {
+        val open = PendingIntent.getActivity(
+            c, 0, Intent(c, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val n = NotificationCompat.Builder(c, CH_LIVE)
+            .setSmallIcon(R.drawable.ic_stat)
+            .setContentTitle(if (dest == "Torn") "Returning to Torn" else "Flying to $dest")
+            .setContentText(text)
+            .setWhen(arrMs).setShowWhen(true).setUsesChronometer(true).setChronometerCountDown(true)
+            .setOngoing(true).setOnlyAlertOnce(true)
+            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .setTimeoutAfter((arrMs - System.currentTimeMillis()).coerceAtLeast(1000L) + 3000L)
+            .setContentIntent(open)
+            .build()
+        try { NotificationManagerCompat.from(c).notify(LIVE_ID, n) } catch (e: SecurityException) { }
+    }
+
+    private fun landCh(c: Context) = if (flag(c, "alarm", false)) CH_ALARM else CH
 
     /** Returns how many alerts are scheduled for the current flight. */
     fun plan(c: Context, trip: Trip?, plane: String, mins: Set<Int>): Int {
         val p = prefs(c)
         val on = enabled(c)
-        val key = if (trip == null || !on) "none|$on" else "${trip.arrMs / 15000}|${trip.dest}|${mins.sorted()}"
+        val live = flag(c, "live", true)
+        val alarm = flag(c, "alarm", false)
+        val key = if (trip == null || !on) "none|$on" else
+            "${trip.arrMs / 15000}|${trip.dest}|${mins.sorted()}|$live|$alarm"
         if (key == p.getString("pk", null)) return p.getInt("pn", 0)
         cancelAll(c)
         var n = 0
@@ -73,8 +129,12 @@ object Alerts {
             val text = body(trip, plane)
             for (m in mins) {
                 val at = trip.arrMs - m * 60_000L
-                if (at > now + 3000) { set(c, 1000 + m, at, title(trip.dest, m), text); n++ }
+                if (at > now + 3000) {
+                    set(c, 1000 + m, at, title(trip.dest, m), text, if (m == 0) landCh(c) else CH)
+                    n++
+                }
             }
+            if (live && trip.arrMs > now) postLive(c, trip.dest, text, trip.arrMs)
             e.putLong("arr", trip.arrMs).putString("dest", trip.dest).putString("body", text)
                 .putString("bm", mins.sorted().joinToString(","))
         } else {
@@ -96,13 +156,14 @@ object Alerts {
         channel(c)
         for (m in mins) {
             val at = arr - m * 60_000L
-            if (at > now + 3000) set(c, 1000 + m, at, title(dest, m), text)
+            if (at > now + 3000) set(c, 1000 + m, at, title(dest, m), text, if (m == 0) landCh(c) else CH)
         }
+        if (flag(c, "live", true)) postLive(c, dest, text, arr)
     }
 
     fun test(c: Context) {
         channel(c)
-        set(c, 999, System.currentTimeMillis() + 5000, "Test alert", "Flight alerts are working.")
+        set(c, 999, System.currentTimeMillis() + 5000, "Test alert", "Flight alerts are working.", landCh(c))
     }
 }
 
@@ -113,7 +174,7 @@ class AlertReceiver : BroadcastReceiver() {
             c, 0, Intent(c, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-        val n = NotificationCompat.Builder(c, Alerts.CH)
+        val n = NotificationCompat.Builder(c, i.getStringExtra("ch") ?: Alerts.CH)
             .setSmallIcon(R.drawable.ic_stat)
             .setContentTitle(i.getStringExtra("t"))
             .setContentText(i.getStringExtra("b"))
@@ -129,5 +190,38 @@ class AlertReceiver : BroadcastReceiver() {
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) {
         if (i.action == Intent.ACTION_BOOT_COMPLETED) Alerts.restore(c)
+    }
+}
+
+/** Checks the flight status every 15 minutes (the Android minimum) while the app is closed, and sets the alarms when a flight starts. */
+class PollWorker(c: Context, p: WorkerParameters) : CoroutineWorker(c, p) {
+    override suspend fun doWork(): Result {
+        val ctx = applicationContext
+        val st = Store(ctx)
+        val k = st.key()
+        if (k.isEmpty() || Halt.active(st)) return Result.success()
+        return try {
+            val t0 = System.currentTimeMillis()
+            val j = withContext(Dispatchers.IO) { Torn.call(k, "user", "basic,travel") }
+            val s = Torn.parse(j, t0)
+            Alerts.plan(ctx, s.trip, s.trip?.let { Torn.plane(it) } ?: "", st.mins())
+            Result.success()
+        } catch (e: ApiError) {
+            Halt.set(st, e.code)
+            Result.success()
+        } catch (e: Exception) {
+            Result.retry()
+        }
+    }
+
+    companion object {
+        fun schedule(c: Context, on: Boolean) {
+            val wm = WorkManager.getInstance(c)
+            if (!on) { wm.cancelUniqueWork("poll"); return }
+            val req = PeriodicWorkRequestBuilder<PollWorker>(15, TimeUnit.MINUTES)
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                .build()
+            wm.enqueueUniquePeriodicWork("poll", ExistingPeriodicWorkPolicy.KEEP, req)
+        }
     }
 }

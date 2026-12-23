@@ -7,6 +7,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -17,30 +18,38 @@ class ApiError(val code: Int, message: String) : Exception(message)
 
 /** arr = Torn server timestamp (s). arrMs = arrival on the device clock, counted from when the data was fetched. */
 data class Trip(val dest: String, val method: String?, val dep: Long, val arr: Long, val arrMs: Long)
-/** One line of an abroad buy/sell entry. Missing numbers are 0. */
 data class LItem(val id: Int, val qty: Long, val each: Long, val total: Long)
 data class LogRow(
-    val title: String, val ts: Long, val items: List<LItem>, val total: Long,
+    val id: String, val kind: Char, val ts: Long, val items: List<LItem>, val total: Long,
     val area: Int, val place: String, val extra: String
 )
+data class Dep(val ts: Long, val origin: Int, val dest: Int, val dur: Long)
+data class ItemInfo(val name: String, val market: Long, val at: Long)
+class Parsed(val rows: List<LogRow>, val deps: List<Dep>)
 data class Snap(
     val name: String, val id: Long, val level: Int, val state: String, val desc: String,
-    val trip: Trip?, val life: Pair<Int, Int>?, val log: List<LogRow>?, val logDenied: Boolean, val at: Long,
-    val names: Map<Int, String> = emptyMap(), val areas: Map<Int, String> = emptyMap()
+    val trip: Trip?, val life: Pair<Int, Int>?, val at: Long
+)
+
+class ItemSum(val id: Int) { var bq = 0L; var bt = 0L; var bn = 0; var sq = 0L; var st = 0L; var sn = 0 }
+class Sum(
+    val spent: Long, val sold: Long, val bq: Long, val sq: Long, val bTx: Int, val sTx: Int, val items: List<ItemSum>
 )
 
 private val FULL = DateTimeFormatter.ofPattern("dd MMM HH:mm", Locale.UK)
 private val CLOCK = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.UK)
+private val DAYF = DateTimeFormatter.ofPattern("EEE, dd MMM yyyy", Locale.UK)
 
-fun fmt(ts: Long, tct: Boolean): String {
-    val z: ZoneId = if (tct) ZoneOffset.UTC else ZoneId.systemDefault()
-    return Instant.ofEpochSecond(ts).atZone(z).format(FULL) + (if (tct) " TCT" else "")
-}
+private fun zone(tct: Boolean): ZoneId = if (tct) ZoneOffset.UTC else ZoneId.systemDefault()
 
-fun clock(ms: Long, tct: Boolean): String {
-    val z: ZoneId = if (tct) ZoneOffset.UTC else ZoneId.systemDefault()
-    return Instant.ofEpochMilli(ms).atZone(z).format(CLOCK) + (if (tct) " TCT" else " local")
-}
+fun fmt(ts: Long, tct: Boolean): String =
+    Instant.ofEpochSecond(ts).atZone(zone(tct)).format(FULL) + (if (tct) " TCT" else "")
+
+fun clock(ms: Long, tct: Boolean): String =
+    Instant.ofEpochMilli(ms).atZone(zone(tct)).format(CLOCK) + (if (tct) " TCT" else " local")
+
+fun dayKey(ts: Long, tct: Boolean): String = Instant.ofEpochSecond(ts).atZone(zone(tct)).toLocalDate().toString()
+fun dayLabel(ts: Long, tct: Boolean): String = Instant.ofEpochSecond(ts).atZone(zone(tct)).format(DAYF)
 
 fun money(n: Long): String = "\$" + String.format(Locale.US, "%,d", n)
 
@@ -50,6 +59,43 @@ fun dur(sec: Long): String {
     val m = s % 3600 / 60
     val x = s % 60
     return (if (h > 0) "$h:" else "") + m.toString().padStart(2, '0') + ":" + x.toString().padStart(2, '0')
+}
+
+/** Period filter as [min, max) in epoch seconds. Days follow TCT or the device zone. */
+fun bounds(p: String, from: String, to: String, tct: Boolean, now: Long): Pair<Long, Long> {
+    val z = zone(tct)
+    val today = Instant.ofEpochSecond(now).atZone(z).toLocalDate()
+    fun s(d: LocalDate): Long = d.atStartOfDay(z).toEpochSecond()
+    return when (p) {
+        "today" -> s(today) to Long.MAX_VALUE
+        "yest" -> s(today.minusDays(1)) to s(today)
+        "7" -> s(today.minusDays(6)) to Long.MAX_VALUE
+        "30" -> s(today.minusDays(29)) to Long.MAX_VALUE
+        "custom" -> {
+            var a: LocalDate? = try { LocalDate.parse(from.trim()) } catch (e: Exception) { null }
+            var b: LocalDate? = try { LocalDate.parse(to.trim()) } catch (e: Exception) { null }
+            if (a != null && b != null && a.isAfter(b)) { val t = a; a = b; b = t }
+            val lo = if (a != null) s(a) else 0L
+            val hi = if (b != null) s(b.plusDays(1)) else Long.MAX_VALUE
+            lo to hi
+        }
+        else -> 0L to Long.MAX_VALUE
+    }
+}
+
+fun summarize(rows: List<LogRow>): Sum {
+    var spent = 0L; var sold = 0L; var bq = 0L; var sq = 0L; var bTx = 0; var sTx = 0
+    val by = LinkedHashMap<Int, ItemSum>()
+    for (r in rows) {
+        val sell = r.kind == 's'
+        if (sell) { sTx++; sold += r.total } else { bTx++; spent += r.total }
+        for (x in r.items) {
+            val a = by.getOrPut(x.id) { ItemSum(x.id) }
+            if (sell) { a.sn++; a.sq += x.qty; a.st += x.total; sq += x.qty }
+            else { a.bn++; a.bq += x.qty; a.bt += x.total; bq += x.qty }
+        }
+    }
+    return Sum(spent, sold, bq, sq, bTx, sTx, by.values.sortedByDescending { it.bt + it.st })
 }
 
 object Torn {
@@ -69,7 +115,6 @@ object Torn {
         "Argentina" to 167, "Switzerland" to 175, "Japan" to 225, "China" to 242, "UAE" to 271, "South Africa" to 297
     )
     private val PLANES = listOf("Standard" to 1.0, "Airstrip" to 0.7, "Private" to 0.5, "Business Class" to 0.3)
-    private val ABROAD = Regex("abroad", RegexOption.IGNORE_CASE)
 
     fun call(key: String, base: String, sel: String, extra: String = ""): JSONObject {
         val c = URL("https://api.torn.com/$base/?selections=$sel$extra&key=${URLEncoder.encode(key, "UTF-8")}")
@@ -86,6 +131,16 @@ object Torn {
         val er = j.optJSONObject("error")
         if (er != null) throw ApiError(er.optInt("code"), ERR[er.optInt("code")] ?: er.optString("error"))
         return j
+    }
+
+    /** Name and market value of one item. */
+    fun item(k: String, id: Int): ItemInfo? {
+        val o = call(k, "torn/$id", "items").optJSONObject("items")?.optJSONObject(id.toString()) ?: return null
+        val n = o.optString("name")
+        if (n.isEmpty()) return null
+        var m = o.optLong("market_value")
+        if (m == 0L) m = o.optJSONObject("value")?.optLong("market_price") ?: 0L
+        return ItemInfo(n, m, System.currentTimeMillis())
     }
 
     /** Plane type: the API value when present, otherwise the closest match for the route (within 8%), marked as an estimate. */
@@ -191,7 +246,7 @@ object Torn {
         return d.keys().asSequence().filter { it !in KNOWN }.take(3).joinToString("  ") { k -> "$k: ${d.opt(k)}" }
     }
 
-    private fun row(e: JSONObject): LogRow {
+    private fun row(id: String, e: JSONObject, kind: Char): LogRow {
         val d = e.optJSONObject("data")
         val its = items(d)
         val total = num(first(d, K_TOTAL)) ?: its.sumOf { it.total }
@@ -206,11 +261,30 @@ object Torn {
         if (cRaw is String && cRaw.trim().toDoubleOrNull() == null) place = cRaw.trim()
         else if (aRaw is String && aRaw.trim().toDoubleOrNull() == null)
             place = aRaw.replace(Regex("^\\s*in\\s+(the\\s+)?", RegexOption.IGNORE_CASE), "").trim()
-        return LogRow(e.optString("title"), e.optLong("timestamp"), its, total, area, place, extra(d))
+        return LogRow(id, kind, e.optLong("timestamp"), its, total, area, place, extra(d))
+    }
+
+    /** Reads a log reply: abroad buy (4201), abroad sell (4211) and Travel depart (6000, used to group purchases per flight). */
+    fun logs(lr: JSONObject): Parsed {
+        val lg = lr.optJSONObject("log") ?: return Parsed(emptyList(), emptyList())
+        val rows = ArrayList<LogRow>()
+        val deps = ArrayList<Dep>()
+        for (k in lg.keys()) {
+            val e = lg.optJSONObject(k) ?: continue
+            when (e.optInt("log")) {
+                6000 -> {
+                    val d = e.optJSONObject("data") ?: continue
+                    deps.add(Dep(e.optLong("timestamp"), d.optInt("origin"), d.optInt("destination"), d.optLong("duration")))
+                }
+                4201 -> rows.add(row(k, e, 'b'))
+                4211 -> rows.add(row(k, e, 's'))
+            }
+        }
+        return Parsed(rows, deps)
     }
 
     /** Reads both flat and nested (basic/profile) layouts, so either shape of Torn reply works. */
-    fun parse(j: JSONObject, lr: JSONObject?, denied: Boolean, t0: Long): Snap {
+    fun parse(j: JSONObject, t0: Long): Snap {
         val b = j.optJSONObject("basic") ?: j
         val p = j.optJSONObject("profile") ?: j
         val s = b.optJSONObject("status") ?: j.optJSONObject("status")
@@ -221,21 +295,10 @@ object Torn {
                 tr.optString("destination"), tr.optString("method").takeIf { it.isNotEmpty() },
                 tr.optLong("departed"), tr.optLong("timestamp"), t0 + left * 1000
             ) else null
-        val rows: List<LogRow>? = if (lr == null) null else {
-            val lg = lr.optJSONObject("log")
-            if (lg == null) emptyList() else lg.keys().asSequence()
-                .mapNotNull { lg.optJSONObject(it) }
-                .filter { ABROAD.containsMatchIn(it.optString("title")) }
-                .sortedByDescending { it.optLong("timestamp") }
-                .take(40)
-                .map { row(it) }
-                .toList()
-        }
         val life = p.optJSONObject("life")?.let { it.optInt("current") to it.optInt("maximum") }
         return Snap(
             b.optString("name"), b.optLong("player_id"), b.optInt("level"),
-            s?.optString("state") ?: "", s?.optString("description") ?: "",
-            trip, life, if (denied) null else rows, denied, t0
+            s?.optString("state") ?: "", s?.optString("description") ?: "", trip, life, t0
         )
     }
 }

@@ -1,18 +1,14 @@
 package app.abroadlog
 
-import android.Manifest
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.provider.Settings
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -54,6 +50,7 @@ import kotlinx.coroutines.delay
    - Backdrop blobs are radial gradients whose hue encodes the player state (home green, flying teal/blue, abroad amber). Owner asked for moving color.
      Motion has a pause button and stops under the system "remove animations" setting.
    - System sans-serif (Roboto): zero load time, readable at small sizes.
+   - Four tabs (Live, History, Summary, Settings) because each answers a different question, and the long lists scroll on their own tab.
    - Focal point: the flight countdown. One accent: green. */
 val Bg = Color(0xFF161A14)
 val Tx = Color(0xFFEEF1EA)
@@ -198,13 +195,13 @@ fun Setup(vm: Vm, u: UI) {
         Column(Modifier.widthIn(max = 560.dp).verticalScroll(rememberScrollState()).padding(16.dp)) {
             Glass(gap = 12.dp) {
                 Text("Connect your Torn API key", fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() })
-                Note("The key stays on this phone and is sent only to api.torn.com. Create a custom key first, then paste it below.")
+                Note("The key stays on this phone, encrypted, and is sent only to api.torn.com. A Custom key with basic, travel, profile and log is enough. Create one first, then paste it below.")
                 OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), label = { Text("Key name") }, singleLine = true)
                 Text("Selections to include", color = Mu)
                 CheckRow("basic (required)", true, false) {}
                 CheckRow("travel (required)", true, false) {}
                 CheckRow("profile (life bar)", sp) { sp = it }
-                CheckRow("log (abroad buy and sell history, needs Limited Access)", sl) { sl = it }
+                CheckRow("log (abroad buy and sell history)", sl) { sl = it }
                 Btn("Open Torn key page with these selections", true) {
                     val sel = buildList { add("basic"); add("travel"); if (sp) add("profile"); if (sl) add("log") }.joinToString(",")
                     val url = "https://www.torn.com/preferences.php#tab=api?&step=addNewKey&title=" +
@@ -229,46 +226,22 @@ fun Setup(vm: Vm, u: UI) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun Main(vm: Vm, u: UI) {
-    val ctx = LocalContext.current
-    val perm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
-        vm.onNotif()
-        if (!ok && Build.VERSION.SDK_INT >= 33) {
-            ctx.startActivity(
-                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName)
-            )
+    Column(Modifier.fillMaxSize()) {
+        Header(vm, u)
+        TabRow(selectedTabIndex = u.tab, containerColor = Color.Transparent, contentColor = Ac) {
+            listOf("Live", "History", "Summary", "Settings").forEachIndexed { i, t ->
+                Tab(
+                    selected = u.tab == i, onClick = { vm.setTab(i) }, text = { Text(t) },
+                    selectedContentColor = Ac, unselectedContentColor = Mu
+                )
+            }
         }
-    }
-    PullToRefreshBox(isRefreshing = u.pulling, onRefresh = { vm.kick() }, modifier = Modifier.fillMaxSize()) {
-        BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-            val wide = maxWidth >= 720.dp
-            val sn = u.snap
-            val er = u.error
-            Column(
-                Modifier.widthIn(max = 1100.dp).fillMaxWidth().verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Header(vm, u)
-                if (er != null) Glass {
-                    Note(if (sn != null) "Refresh failed: $er Showing data from ${fmt(sn.at / 1000, u.tct)}." else er, true)
-                }
-                if (sn == null) {
-                    if (er == null) Skeleton()
-                } else {
-                    FlightCard(sn, u.tct) { vm.kick() }
-                    if (wide) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                            Box(Modifier.weight(1f)) { PlayerCard(sn) }
-                            Box(Modifier.weight(1f)) { LogCard(sn, u.tct) }
-                        }
-                    } else {
-                        PlayerCard(sn)
-                        LogCard(sn, u.tct)
-                    }
-                    AlertsCard(vm, u) {
-                        if (Build.VERSION.SDK_INT >= 33) perm.launch(Manifest.permission.POST_NOTIFICATIONS) else vm.onNotif()
-                    }
-                }
+        PullToRefreshBox(isRefreshing = u.pulling, onRefresh = { vm.kick() }, modifier = Modifier.weight(1f).fillMaxWidth()) {
+            when (u.tab) {
+                0 -> LiveTab(vm, u)
+                1 -> HistoryTab(vm, u)
+                2 -> SummaryTab(vm, u)
+                else -> SettingsTab(vm, u)
             }
         }
     }
@@ -277,7 +250,7 @@ fun Main(vm: Vm, u: UI) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun Header(vm: Vm, u: UI) {
-    Column {
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("Abroad Log", fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f).semantics { heading() })
             val now by rememberNow()
@@ -290,7 +263,38 @@ fun Header(vm: Vm, u: UI) {
             Btn("Time: " + (if (u.tct) "TCT" else "Local")) { vm.toggleTct() }
             Btn("Motion: " + (if (u.motion) "On" else "Off")) { vm.toggleMotion() }
             Btn("Refresh") { vm.kick() }
-            Btn("Change key") { vm.changeKey() }
+        }
+    }
+}
+
+@Composable
+fun LiveTab(vm: Vm, u: UI) {
+    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        val wide = maxWidth >= 720.dp
+        val sn = u.snap
+        val er = u.error
+        Column(
+            Modifier.widthIn(max = 1100.dp).fillMaxWidth().verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            if (er != null) Glass {
+                Note(if (sn != null) "Refresh failed: $er Showing data from ${fmt(sn.at / 1000, u.tct)}." else er, true)
+            }
+            if (sn == null) {
+                if (er == null) Skeleton()
+            } else {
+                FlightCard(sn, u.tct) { vm.kick() }
+                if (wide) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Box(Modifier.weight(1f)) { PlayerCard(sn) }
+                        Box(Modifier.weight(1f)) { LatestCard(u) }
+                    }
+                } else {
+                    PlayerCard(sn)
+                    LatestCard(u)
+                }
+            }
         }
     }
 }
@@ -322,7 +326,7 @@ fun FlightCard(sn: Snap, tct: Boolean, onLanded: () -> Unit) {
         } else {
             Text(sn.desc.ifBlank { "Status unknown" }, fontSize = 20.sp)
             Spacer(Modifier.height(10.dp))
-            Note("No flight in progress." + (if (sn.state == "Abroad") " You are abroad, so the buy and sell log below is the one to watch." else ""))
+            Note("No flight in progress." + (if (sn.state == "Abroad") " You are abroad, so the buy and sell log is the one to watch." else ""))
         }
     }
 }
@@ -349,60 +353,37 @@ fun PlayerCard(sn: Snap) {
 }
 
 @Composable
-fun LogCard(sn: Snap, tct: Boolean) {
-    val lg = sn.log
+fun LatestCard(u: UI) {
     Glass(gap = 8.dp) {
-        H2("Abroad buy and sell log")
+        H2("Latest abroad activity")
+        val hm = u.histMsg
         when {
-            sn.logDenied -> Note("Your key cannot read the log. Create a Limited Access key.", true)
-            lg == null -> Note("Log is off. Change your key and include the log selection to see purchases and sales.")
-            lg.isEmpty() -> Note("No abroad purchases or sales in the latest 100 log entries.")
-            else -> lg.forEach { LogItem(it, tct, sn.names, sn.areas) }
+            !u.logOn -> Note("The log is off. Change the key and include the log selection to see purchases and sales.")
+            u.logDenied -> Note("Your key cannot read the log. Use a key with the log selection.", true)
+            u.rows.isEmpty() -> Note(hm ?: "No abroad purchases or sales yet.")
+            else -> u.rows.take(3).forEach { LogItem(it, u.tct, u.items, u.areas) }
         }
     }
 }
 
 @Composable
-fun LogItem(r: LogRow, tct: Boolean, names: Map<Int, String>, areas: Map<Int, String>) {
-    val col = if (Regex("sell", RegexOption.IGNORE_CASE).containsMatchIn(r.title)) Wa
-    else if (Regex("buy", RegexOption.IGNORE_CASE).containsMatchIn(r.title)) Ac else Tx
+fun LogItem(r: LogRow, tct: Boolean, items: Map<Int, ItemInfo>, areas: Map<Int, String>, showPlace: Boolean = true) {
+    val col = if (r.kind == 's') Wa else Ac
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(Color(0x47000000)).padding(10.dp)) {
         Row {
-            Text(r.title, color = col, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text(if (r.kind == 's') "Item abroad sell" else "Item abroad buy", color = col, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             Text(fmt(r.ts, tct))
         }
         r.items.forEach { x ->
-            val what = if (x.id > 0) (names[x.id] ?: "Item #${x.id}") else "Item"
+            val what = if (x.id > 0) (items[x.id]?.name ?: "Item #${x.id}") else "Item"
             val q = if (x.qty > 0) " x${x.qty}" else ""
             val price = if (x.each > 0) " @ " + money(x.each) else ""
             Text("$what$q$price", fontWeight = FontWeight.Medium)
         }
-        val where = if (r.area > 0) (areas[r.area] ?: "Area ${r.area}") else r.place
+        val where = if (!showPlace) "" else if (r.area > 0) (areas[r.area] ?: "Area ${r.area}") else r.place
         val tail = (if (r.total > 0) "Total " + money(r.total) else "") + (if (where.isNotEmpty()) "  ·  $where" else "")
         if (tail.isNotBlank()) Text(tail.trim(), color = Mu, fontSize = 13.sp)
         if (r.extra.isNotEmpty()) Text(r.extra, color = Mu, fontSize = 13.sp)
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-fun AlertsCard(vm: Vm, u: UI, askPermission: () -> Unit) {
-    Glass(gap = 4.dp) {
-        H2("Arrival alerts")
-        Text("Notify me before landing", color = Mu)
-        FlowRow {
-            Alerts.IV.forEach { m ->
-                Box(Modifier.width(150.dp)) {
-                    CheckRow(if (m > 0) "$m min" else "On landing", m in u.mins) { vm.setMin(m, it) }
-                }
-            }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Btn("Allow notifications") { askPermission() }
-            Btn("Send test in 5 s") { vm.test() }
-        }
-        val s = if (u.sched > 0) "${u.sched} alert" + (if (u.sched > 1) "s" else "") + " scheduled for this flight." else "No alerts scheduled."
-        Note("Notifications: " + (if (u.notif) "allowed" else "not allowed yet") + ". " + s)
     }
 }
 
