@@ -441,7 +441,7 @@ fun SettingsTab(vm: Vm, u: UI) {
             if (u.areas.isEmpty()) Text("None learned yet.", color = Mu)
             u.areas.entries.sortedBy { it.key }.forEach { KV("Area ${it.key}", it.value) }
         }
-        Text("Abroad Log 2.4", color = Mu, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+        Text("Abroad Log 2.5", color = Mu, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
     }
     if (confirm) {
         AlertDialog(

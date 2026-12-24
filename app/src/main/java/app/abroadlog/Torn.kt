@@ -343,10 +343,14 @@ object Torn {
         val s = b.optJSONObject("status") ?: j.optJSONObject("status")
         val tr = j.optJSONObject("travel")
         val left = tr?.optLong("time_left") ?: 0L
-        val trip = if (tr != null && left > 0 && tr.optLong("timestamp") > 0)
+        val arrAbs = tr?.optLong("timestamp") ?: 0L
+        // Torn can answer from a cache, and then time_left is already several seconds old (it jumped back up on every refresh).
+        // The landing time itself does not age, so it is used whenever it is present.
+        val arrMs = if (arrAbs > 0) arrAbs * 1000 else t0 + left * 1000
+        val trip = if (tr != null && (arrAbs > 0 || left > 0) && arrMs > t0)
             Trip(
                 tr.optString("destination"), tr.optString("method").takeIf { it.isNotEmpty() },
-                tr.optLong("departed"), tr.optLong("timestamp"), t0 + left * 1000
+                tr.optLong("departed"), if (arrAbs > 0) arrAbs else arrMs / 1000, arrMs
             ) else null
         val life = p.optJSONObject("life")?.let { it.optInt("current") to it.optInt("maximum") }
         return Snap(

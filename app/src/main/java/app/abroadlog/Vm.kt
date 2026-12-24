@@ -36,7 +36,7 @@ data class UI(
     val items: Map<Int, ItemInfo>, val areas: Map<Int, String>, val view: FView,
     val logOn: Boolean, val logDenied: Boolean, val histBusy: Boolean, val itemsDenied: Boolean,
     val busy: String?, val busyDetail: String?, val hideable: Boolean, val hidden: Boolean, val msg: String?,
-    val showFilter: Boolean
+    val showFilter: Boolean, val refreshing: Boolean
 )
 
 class Vm(app: Application) : AndroidViewModel(app) {
@@ -60,7 +60,7 @@ class Vm(app: Application) : AndroidViewModel(app) {
             view = FView(emptyList(), emptyList(), summarize(emptyList())),
             logOn = st.bool("sl", true), logDenied = false, histBusy = false, itemsDenied = false,
             busy = null, busyDetail = null, hideable = false, hidden = false, msg = null,
-            showFilter = false
+            showFilter = false, refreshing = false
         )
     )
 
@@ -258,13 +258,17 @@ class Vm(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** User-initiated refresh (pull down or the Refresh button). It ignores a pause caused by an earlier error. */
-    fun kick() {
+    /** User-initiated refresh. It ignores a pause caused by an earlier error. pull = true only for the pull-down gesture. */
+    fun kick(pull: Boolean = false) {
         viewModelScope.launch {
-            ui.update { it.copy(pulling = true) }
+            ui.update { it.copy(refreshing = true, pulling = pull) }
             val ok = refresh(false)
-            ui.update { it.copy(pulling = false) }
-            say(if (ok) "Updated just now" else "Could not refresh. See the message above.")
+            ui.update { it.copy(refreshing = false, pulling = false) }
+            say(
+                if (ok) "Updated just now"
+                else if (ui.value.error != null) "Could not refresh. See the message above."
+                else "Already refreshing"
+            )
         }
     }
 

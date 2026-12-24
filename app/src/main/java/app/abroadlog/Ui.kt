@@ -337,7 +337,7 @@ fun Main(vm: Vm, u: UI) {
                 )
             }
         }
-        PullToRefreshBox(isRefreshing = u.pulling, onRefresh = { vm.kick() }, modifier = Modifier.weight(1f).fillMaxWidth()) {
+        PullToRefreshBox(isRefreshing = u.pulling, onRefresh = { vm.kick(true) }, modifier = Modifier.weight(1f).fillMaxWidth()) {
             when (u.tab) {
                 0 -> LiveTab(vm, u)
                 1 -> HistoryTab(vm, u)
@@ -361,13 +361,13 @@ fun Header(vm: Vm, u: UI) {
         Column(Modifier.weight(1f)) {
             Text("Abroad Log", fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() })
             Text(
-                if (u.pulling) "Refreshing..." else if (sn != null) "Updated " + clock(sn.at, u.tct) else "Waiting for Torn...",
+                if (u.refreshing) "Refreshing..." else if (sn != null) "Updated " + clock(sn.at, u.tct) else "Waiting for Torn...",
                 color = Mu, fontSize = 12.sp, style = NUM
             )
         }
         Column(horizontalAlignment = Alignment.End) { ClockText(u.tct) }
         Spacer(Modifier.width(12.dp))
-        Btn("Refresh", enabled = !u.pulling) { vm.kick() }
+        Btn("Refresh", enabled = !u.refreshing) { vm.kick() }
     }
 }
 
