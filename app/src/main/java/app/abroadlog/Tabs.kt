@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Intent
 import android.os.Build
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -74,7 +75,6 @@ fun blocks(rows: List<LogRow>, visits: List<Visit>, tct: Boolean): List<Block> {
 
 @Composable
 fun FilterLine(vm: Vm, u: UI) {
-    var open by remember { mutableStateOf(false) }
     Glass {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -83,27 +83,49 @@ fun FilterLine(vm: Vm, u: UI) {
                 Text("${u.view.rows.size} entries", color = Mu, fontSize = 12.sp)
             }
             Spacer(Modifier.width(12.dp))
-            Btn("Change filter", true) { open = true }
+            Btn("Change filter", true) { vm.openFilter() }
         }
     }
-    if (open) FilterSheet(vm, u) { open = false }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+/** Reset and Apply (or Back and Use) stay fixed at the bottom while the choices above scroll. */
 @Composable
-fun FilterSheet(vm: Vm, u: UI, onClose: () -> Unit) {
-    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+fun PanelFooter(content: @Composable RowScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth().background(Color(0xFF1C2319))) {
+        Spacer(Modifier.fillMaxWidth().height(1.dp).background(Edge))
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp), content = content
+        )
+    }
+}
+
+/**
+ * The filter is a panel inside the app window (not a separate window), so the status bar keeps its normal look
+ * and the buttons can be pinned. Nothing changes in the lists until Apply is tapped.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun FilterPanel(vm: Vm, u: UI) {
     var d by remember { mutableStateOf(u.filt) }
     var step by remember { mutableStateOf(0) }
-    ModalBottomSheet(onDismissRequest = onClose, sheetState = sheet, containerColor = Color(0xFF1C2319), contentColor = Tx) {
-        Column(
-            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+    BackHandler { if (step != 0) step = 0 else vm.closeFilter() }
+    Column(Modifier.fillMaxSize().background(Color(0xFF1C2319))) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 8.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            if (step == 0) {
+            Column(Modifier.weight(1f)) {
                 Text("Filter your history", fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() })
-                Text("Choose what you want to see, then tap Apply.", color = Mu)
-
+                Text("Choose what you want to see, then tap Apply.", color = Mu, fontSize = 13.sp)
+            }
+            Btn("Close") { vm.closeFilter() }
+        }
+        if (step == 0) {
+            Column(
+                Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
                 Text("Period", color = Mu, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("today" to "Today", "yest" to "Yesterday", "7" to "7 days", "30" to "30 days", "all" to "All time", "custom" to "Pick dates")
@@ -136,32 +158,33 @@ fun FilterSheet(vm: Vm, u: UI, onClose: () -> Unit) {
                         FilterChip(selected = d.itemF == id, onClick = { d = d.copy(itemF = id) }, label = { Text(u.items[id]?.name ?: "Item #$id") })
                     }
                 }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Btn("Reset", modifier = Modifier.weight(1f)) { d = Filt() }
-                    Btn("Apply", true, modifier = Modifier.weight(1f)) { vm.applyFilter(d); onClose() }
-                }
-            } else {
-                val which = if (step == 1) "From" else "To"
-                DatePick(
-                    "$which which day?", runCatching { LocalDate.parse(if (step == 1) d.from else d.to) }.getOrNull(),
-                    onDone = { day -> d = if (step == 1) d.copy(from = day.toString()) else d.copy(to = day.toString()); step = 0 },
-                    onBack = { step = 0 }
-                )
             }
+            PanelFooter {
+                Btn("Reset", modifier = Modifier.weight(1f)) { d = Filt() }
+                Btn("Apply", true, modifier = Modifier.weight(1f)) { vm.applyFilter(d) }
+            }
+        } else {
+            val which = if (step == 1) "From" else "To"
+            DatePick(
+                "$which which day?", runCatching { LocalDate.parse(if (step == 1) d.from else d.to) }.getOrNull(),
+                onDone = { day -> d = if (step == 1) d.copy(from = day.toString()) else d.copy(to = day.toString()); step = 0 },
+                onBack = { step = 0 }
+            )
         }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DatePick(title: String, initial: LocalDate?, onDone: (LocalDate) -> Unit, onBack: () -> Unit) {
+fun ColumnScope.DatePick(title: String, initial: LocalDate?, onDone: (LocalDate) -> Unit, onBack: () -> Unit) {
     val ps = rememberDatePickerState(
         initialSelectedDateMillis = (initial ?: LocalDate.now()).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
     )
-    Text(title, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() })
-    DatePicker(state = ps, showModeToggle = false)
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp)) {
+        Text(title, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() })
+        DatePicker(state = ps, showModeToggle = false)
+    }
+    PanelFooter {
         Btn("Back", modifier = Modifier.weight(1f)) { onBack() }
         Btn("Use this date", true, modifier = Modifier.weight(1f)) {
             val ms = ps.selectedDateMillis
@@ -418,7 +441,7 @@ fun SettingsTab(vm: Vm, u: UI) {
             if (u.areas.isEmpty()) Text("None learned yet.", color = Mu)
             u.areas.entries.sortedBy { it.key }.forEach { KV("Area ${it.key}", it.value) }
         }
-        Text("Abroad Log 2.3", color = Mu, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+        Text("Abroad Log 2.4", color = Mu, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
     }
     if (confirm) {
         AlertDialog(

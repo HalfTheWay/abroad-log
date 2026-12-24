@@ -3,7 +3,15 @@ package app.abroadlog
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -82,6 +90,9 @@ fun AbroadTheme(content: @Composable () -> Unit) {
     )
 }
 
+/** Remembers the last text shown, so a message can finish its fade-out after the state has already cleared. */
+private class Keep(var msg: String = "", var busy: String = "", var detail: String? = null, var hide: Boolean = false)
+
 @Composable
 fun Root(vm: Vm) {
     val u by vm.ui.collectAsState()
@@ -97,24 +108,43 @@ fun Root(vm: Vm) {
     LaunchedEffect(working) {
         if (!working) show = false else { delay(250); show = true }
     }
+    val blurR by animateDpAsState(if (show) 16.dp else 0.dp, tween(250), label = "blur")
+    val keep = remember { Keep() }
+    val m = u.msg
+    if (m != null) keep.msg = m
+    val b = u.busy
+    if (b != null) { keep.busy = b; keep.detail = u.busyDetail; keep.hide = u.hideable }
+    // Motion follows the system "remove animations" setting.
+    val enterUp: EnterTransition =
+        if (reduce) EnterTransition.None else slideInVertically(animationSpec = tween(250), initialOffsetY = { it / 3 }) + fadeIn(tween(250))
+    val exitDown: ExitTransition =
+        if (reduce) ExitTransition.None else slideOutVertically(animationSpec = tween(200), targetOffsetY = { it / 3 }) + fadeOut(tween(200))
     Box(Modifier.fillMaxSize().background(Bg)) {
         Blobs(mode, u.motion && !reduce)
-        Box(Modifier.fillMaxSize().then(if (show) Modifier.blur(16.dp) else Modifier)) {
+        Box(Modifier.fillMaxSize().then(if (blurR > 0.dp) Modifier.blur(blurR) else Modifier)) {
             Surface(Modifier.fillMaxSize(), color = Color.Transparent, contentColor = Tx) {
                 Box(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
                     Box(Modifier.widthIn(max = 840.dp).fillMaxSize()) {
                         if (u.setup) Setup(vm, u) else Main(vm, u)
+                        AnimatedVisibility(visible = u.showFilter && !u.setup, enter = enterUp, exit = exitDown) {
+                            FilterPanel(vm, u)
+                        }
                     }
                 }
             }
         }
-        if (show && u.busy != null) BusyOverlay(u.busy!!, u.busyDetail, if (u.hideable) ({ vm.hideBusy() }) else null)
-        val m = u.msg
-        if (m != null) {
-            Box(Modifier.fillMaxSize().safeDrawingPadding().padding(bottom = 24.dp), contentAlignment = Alignment.BottomCenter) {
+        AnimatedVisibility(
+            visible = show && u.busy != null,
+            enter = if (reduce) EnterTransition.None else fadeIn(tween(200)),
+            exit = if (reduce) ExitTransition.None else fadeOut(tween(200))
+        ) {
+            BusyOverlay(keep.busy, keep.detail, if (keep.hide) ({ vm.hideBusy() }) else null)
+        }
+        Box(Modifier.fillMaxSize().safeDrawingPadding().padding(bottom = 24.dp), contentAlignment = Alignment.BottomCenter) {
+            AnimatedVisibility(visible = m != null, enter = enterUp, exit = exitDown) {
                 Text(
-                    m, color = Tx,
-                    modifier = Modifier.clip(RoundedCornerShape(24.dp)).background(Color(0xF0222B1F))
+                    keep.msg, color = Tx,
+                    modifier = Modifier.clip(RoundedCornerShape(24.dp)).background(Color(0xFF222B1F))
                         .border(1.dp, Edge, RoundedCornerShape(24.dp)).padding(horizontal = 18.dp, vertical = 12.dp)
                         .semantics { liveRegion = LiveRegionMode.Polite }
                 )

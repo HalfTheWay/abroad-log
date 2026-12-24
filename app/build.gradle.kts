@@ -15,7 +15,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = vc
-        versionName = "2.3.$vc"
+        versionName = "2.4.$vc"
     }
     buildTypes {
         release { isMinifyEnabled = false }

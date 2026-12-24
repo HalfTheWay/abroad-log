@@ -35,7 +35,8 @@ data class UI(
     val tab: Int, val filt: Filt, val rows: List<LogRow>, val visits: List<Visit>,
     val items: Map<Int, ItemInfo>, val areas: Map<Int, String>, val view: FView,
     val logOn: Boolean, val logDenied: Boolean, val histBusy: Boolean, val itemsDenied: Boolean,
-    val busy: String?, val busyDetail: String?, val hideable: Boolean, val hidden: Boolean, val msg: String?
+    val busy: String?, val busyDetail: String?, val hideable: Boolean, val hidden: Boolean, val msg: String?,
+    val showFilter: Boolean
 )
 
 class Vm(app: Application) : AndroidViewModel(app) {
@@ -58,7 +59,8 @@ class Vm(app: Application) : AndroidViewModel(app) {
             tab = 0, filt = Filt(), rows = emptyList(), visits = emptyList(), items = emptyMap(), areas = emptyMap(),
             view = FView(emptyList(), emptyList(), summarize(emptyList())),
             logOn = st.bool("sl", true), logDenied = false, histBusy = false, itemsDenied = false,
-            busy = null, busyDetail = null, hideable = false, hidden = false, msg = null
+            busy = null, busyDetail = null, hideable = false, hidden = false, msg = null,
+            showFilter = false
         )
     )
 
@@ -384,9 +386,12 @@ class Vm(app: Application) : AndroidViewModel(app) {
     // ---------------------------------------------------------------- display and filters
     fun setTab(t: Int) { ui.update { it.copy(tab = t) } }
 
+    fun openFilter() { ui.update { it.copy(showFilter = true) } }
+    fun closeFilter() { ui.update { it.copy(showFilter = false) } }
+
     fun applyFilter(f: Filt) {
         viewModelScope.launch {
-            ui.update { it.copy(filt = f) }
+            ui.update { it.copy(filt = f, showFilter = false) }
             setBusy("Searching your history")
             computeView()
             clearBusy()
