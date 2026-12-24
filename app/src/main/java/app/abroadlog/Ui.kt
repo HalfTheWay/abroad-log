@@ -271,10 +271,10 @@ fun Setup(vm: Vm, u: UI) {
                     "Abroad Log reads your flights and abroad purchases from Torn. It never changes anything on your account, and the key stays on this phone, encrypted.",
                     color = Mu
                 )
-                Step(1, "Create a key", "Tap the button below. Torn opens a page with the right permissions already filled in. Confirm to create the key.")
+                Step(1, "Create a key", "Tap the button below. Torn opens a page with the right permissions already filled in (your log, flights and item names). Confirm to create the key.")
                 Btn("Open the Torn key page", true, modifier = Modifier.fillMaxWidth()) {
                     val url = "https://www.torn.com/preferences.php#tab=api?&step=addNewKey&title=" +
-                        Uri.encode("Abroad Log") + "&user=basic,travel,profile,log"
+                        Uri.encode("Abroad Log") + "&user=basic,travel,profile,log&torn=items"
                     ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                 }
                 Step(2, "Copy the key", "Torn shows a key of 16 letters and numbers. Copy all of it.")

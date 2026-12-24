@@ -34,7 +34,7 @@ data class UI(
     val verifying: Boolean, val setupMsg: String?, val setupErr: Boolean,
     val tab: Int, val filt: Filt, val rows: List<LogRow>, val visits: List<Visit>,
     val items: Map<Int, ItemInfo>, val areas: Map<Int, String>, val view: FView,
-    val logOn: Boolean, val logDenied: Boolean, val histBusy: Boolean,
+    val logOn: Boolean, val logDenied: Boolean, val histBusy: Boolean, val itemsDenied: Boolean,
     val busy: String?, val busyDetail: String?, val hideable: Boolean, val hidden: Boolean, val msg: String?
 )
 
@@ -57,7 +57,7 @@ class Vm(app: Application) : AndroidViewModel(app) {
             verifying = false, setupMsg = null, setupErr = false,
             tab = 0, filt = Filt(), rows = emptyList(), visits = emptyList(), items = emptyMap(), areas = emptyMap(),
             view = FView(emptyList(), emptyList(), summarize(emptyList())),
-            logOn = st.bool("sl", true), logDenied = false, histBusy = false,
+            logOn = st.bool("sl", true), logDenied = false, histBusy = false, itemsDenied = false,
             busy = null, busyDetail = null, hideable = false, hidden = false, msg = null
         )
     )
@@ -147,7 +147,25 @@ class Vm(app: Application) : AndroidViewModel(app) {
         viewJob = viewModelScope.launch { computeView() }
     }
 
-    /** Names and market values: one catalog request when something is missing or older than 6 hours, with a per-item fallback. */
+    private fun perItem(k: String, need: List<Int>, cur: HashMap<Int, ItemInfo>) {
+        var calls = 0
+        for (id in need) {
+            if (calls >= 5) break
+            calls++
+            try {
+                val n = Torn.item(k, id)
+                if (n != null) { st.put("item_$id", "${n.name}|${n.market}|${n.at}"); cur[id] = n }
+            } catch (x: Exception) {
+                // Names are optional, the log shows the item number instead.
+            }
+        }
+    }
+
+    /**
+     * Names and market values come from Torn only (an item number alone does not say what the item is).
+     * One catalog request when something is missing or older than 6 hours. It needs the "torn > items" permission on the key,
+     * so error 16 is remembered and shown to the user instead of failing silently.
+     */
     private fun loadItems() {
         val k = ui.value.key
         if (k.isEmpty()) return
@@ -160,28 +178,24 @@ class Vm(app: Application) : AndroidViewModel(app) {
             if (info != null) cur[id] = info
             if (info == null || now - info.at > 6 * 3600_000L) need.add(id)
         }
+        var denied = st.bool("items_denied", false)
         if (need.isNotEmpty() && !Halt.active(st) && now - st.lng("items_try", 0) > 600_000L) {
+            denied = false
             st.put("items_try", now)
             try {
                 for ((id, inf) in Torn.catalog(k, need.toSet())) {
                     st.put("item_$id", "${inf.name}|${inf.market}|${inf.at}")
                     cur[id] = inf
                 }
+            } catch (e: ApiError) {
+                if (e.code == 16) denied = true else perItem(k, need, cur)
             } catch (e: Exception) {
-                var calls = 0
-                for (id in need) {
-                    if (calls >= 5) break
-                    calls++
-                    try {
-                        val n = Torn.item(k, id)
-                        if (n != null) { st.put("item_$id", "${n.name}|${n.market}|${n.at}"); cur[id] = n }
-                    } catch (x: Exception) {
-                        // Names are optional, the log shows the item number instead.
-                    }
-                }
+                perItem(k, need, cur)
             }
+            st.put("items_denied", denied)
         }
-        ui.update { it.copy(items = cur) }
+        val missing = need.any { !cur.containsKey(it) }
+        ui.update { it.copy(items = cur, itemsDenied = denied && missing) }
         recompute()
     }
 
@@ -338,6 +352,8 @@ class Vm(app: Application) : AndroidViewModel(app) {
                 st.put("sl", true)
                 Halt.clear(st)
                 fails = 0
+                st.remove("items_try")
+                st.remove("items_denied")
                 if (old != k) {
                     hist.clear()
                     for (n in listOf("hist_full", "hist_last", "hist_deep", "snap_json")) st.remove(n)
@@ -400,11 +416,17 @@ class Vm(app: Application) : AndroidViewModel(app) {
         ui.update { it.copy(notif = Alerts.enabled(a), sched = n) }
     }
 
-    fun setMin(m: Int, on: Boolean) {
-        val s = if (on) ui.value.mins + m else ui.value.mins - m
+    /** One choice only: -1 = no alert, 0 = when landing, otherwise that many minutes before landing. */
+    fun setAlertMin(m: Int) {
+        val s: Set<Int> = if (m < 0) emptySet() else setOf(m)
         st.setMins(s)
         ui.update { it.copy(mins = s) }
         replan()
+        say(
+            if (m < 0) "No landing alert"
+            else if (m == 0) "You will be alerted when you land"
+            else "You will be alerted $m minute" + (if (m > 1) "s" else "") + " before landing"
+        )
     }
 
     /** Called after the notification permission result. */
@@ -426,7 +448,7 @@ class Vm(app: Application) : AndroidViewModel(app) {
         Alerts.setFlag(getApplication<Application>(), "alarm", v)
         ui.update { it.copy(alarm = v) }
         replan()
-        say(if (v) "Alarm sound on landing: on" else "Alarm sound on landing: off")
+        say(if (v) "Alarm sound is on" else "Alarm sound is off")
     }
 
     fun toggleBg() {

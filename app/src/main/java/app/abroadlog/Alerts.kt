@@ -130,7 +130,7 @@ object Alerts {
             for (m in mins) {
                 val at = trip.arrMs - m * 60_000L
                 if (at > now + 3000) {
-                    set(c, 1000 + m, at, title(trip.dest, m), text, if (m == 0) landCh(c) else CH)
+                    set(c, 1000 + m, at, title(trip.dest, m), text, landCh(c))
                     n++
                 }
             }
@@ -156,7 +156,7 @@ object Alerts {
         channel(c)
         for (m in mins) {
             val at = arr - m * 60_000L
-            if (at > now + 3000) set(c, 1000 + m, at, title(dest, m), text, if (m == 0) landCh(c) else CH)
+            if (at > now + 3000) set(c, 1000 + m, at, title(dest, m), text, landCh(c))
         }
         if (flag(c, "live", true)) postLive(c, dest, text, arr)
     }

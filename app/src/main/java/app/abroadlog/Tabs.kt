@@ -183,6 +183,12 @@ fun HistoryTab(vm: Vm, u: UI) {
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         item(key = "filter") { FilterLine(vm, u) }
+        if (u.itemsDenied) item(key = "names") {
+            Glass(gap = 8.dp) {
+                Note("Item names cannot be shown because this key does not allow reading item names. Create a new key with the button below (it already includes that permission), then paste it.", true)
+                Btn("Create a key with item names", true, modifier = Modifier.fillMaxWidth()) { vm.changeKey() }
+            }
+        }
         if (u.histBusy) item(key = "sync") { Text("Updating from Torn...", color = Mu, fontSize = 12.sp) }
         if (all.isEmpty()) {
             item(key = "empty") {
@@ -304,18 +310,31 @@ fun ItemSumRow(a: ItemSum, items: Map<Int, ItemInfo>) {
 
 // ---------------------------------------------------------------------- settings
 
+/** One box, one choice: when to be alerted before landing. */
 @Composable
-fun MinuteChips(vm: Vm, u: UI) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Alerts.IV.chunked(4).forEach { row ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                row.forEach { m ->
-                    FilterChip(
-                        selected = m in u.mins, onClick = { vm.setMin(m, m !in u.mins) }, modifier = Modifier.weight(1f),
-                        label = { Text(if (m > 0) "$m min" else "On landing", Modifier.fillMaxWidth(), textAlign = TextAlign.Center) }
-                    )
-                }
-                repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+fun AlertPicker(vm: Vm, u: UI) {
+    var open by remember { mutableStateOf(false) }
+    val opts = listOf(
+        -1 to "No alert", 0 to "When I land", 1 to "1 minute before landing", 2 to "2 minutes before landing",
+        5 to "5 minutes before landing", 10 to "10 minutes before landing", 15 to "15 minutes before landing",
+        30 to "30 minutes before landing"
+    )
+    val cur = u.mins.maxOrNull() ?: -1
+    val label = opts.firstOrNull { it.first == cur }?.second ?: (if (cur < 0) "No alert" else "$cur minutes before landing")
+    Box(Modifier.fillMaxWidth()) {
+        OutlinedButton(
+            onClick = { open = true }, shape = RoundedCornerShape(6.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
+        ) {
+            Text(label, Modifier.weight(1f))
+            Text("▾")
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            opts.forEach { (v, l) ->
+                DropdownMenuItem(
+                    text = { Text((if (v == cur) "✓  " else "     ") + l) },
+                    onClick = { vm.setAlertMin(v); open = false }
+                )
             }
         }
     }
@@ -363,10 +382,10 @@ fun SettingsTab(vm: Vm, u: UI) {
                 Note("Notifications are off, so no alert can reach you.", true)
                 Btn("Allow notifications", true, modifier = Modifier.fillMaxWidth()) { ask() }
             }
-            Text("Alert me before landing", color = Mu)
-            MinuteChips(vm, u)
+            Text("When should I alert you?", color = Mu)
+            AlertPicker(vm, u)
             ToggleRow("Countdown while flying", "Shows a live countdown in your notifications until you land.", u.live) { vm.toggleLive() }
-            ToggleRow("Alarm sound on landing", "Uses a louder alarm sound for the landing alert.", u.alarm) { vm.toggleAlarm() }
+            ToggleRow("Alarm sound", "Uses a louder alarm sound for the alert.", u.alarm) { vm.toggleAlarm() }
             ToggleRow(
                 "Check while the app is closed",
                 "Looks for new flights about every 15 minutes (the Android minimum). A flight shorter than that can be missed, so open the app after takeoff to be sure.",
@@ -389,7 +408,8 @@ fun SettingsTab(vm: Vm, u: UI) {
         }
         Glass(gap = 8.dp) {
             H2("API key")
-            Text("The key is saved on this phone, encrypted, and is only sent to api.torn.com.", color = Mu)
+            Text("The key is saved on this phone, encrypted, and is only sent to api.torn.com. It needs these permissions: user (basic, travel, profile, log) and torn (items, for item names).", color = Mu)
+            if (u.itemsDenied) Note("This key cannot read item names, so items show as numbers. Use Change key and create a new one.", true)
             Btn("Change key", modifier = Modifier.fillMaxWidth()) { vm.changeKey() }
         }
         Glass(gap = 4.dp) {
@@ -398,7 +418,7 @@ fun SettingsTab(vm: Vm, u: UI) {
             if (u.areas.isEmpty()) Text("None learned yet.", color = Mu)
             u.areas.entries.sortedBy { it.key }.forEach { KV("Area ${it.key}", it.value) }
         }
-        Text("Abroad Log 2.2", color = Mu, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+        Text("Abroad Log 2.3", color = Mu, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
     }
     if (confirm) {
         AlertDialog(
