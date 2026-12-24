@@ -36,6 +36,32 @@ class Sum(
     val spent: Long, val sold: Long, val bq: Long, val sq: Long, val bTx: Int, val sTx: Int, val items: List<ItemSum>
 )
 
+/** What the History and Summary tabs show. "kind" is a (all), b (buys) or s (sells). */
+data class Filt(val period: String = "7", val from: String = "", val to: String = "", val kind: Char = 'a', val itemF: Int = 0)
+
+fun filterRows(rows: List<LogRow>, f: Filt, tct: Boolean): List<LogRow> {
+    val b = bounds(f.period, f.from, f.to, tct, System.currentTimeMillis() / 1000)
+    return rows.filter { r ->
+        r.ts >= b.first && r.ts < b.second &&
+            (f.kind == 'a' || r.kind == f.kind) &&
+            (f.itemF == 0 || r.items.any { it.id == f.itemF })
+    }
+}
+
+fun filtText(f: Filt, items: Map<Int, ItemInfo>): String {
+    val p = when (f.period) {
+        "today" -> "Today"
+        "yest" -> "Yesterday"
+        "7" -> "Last 7 days"
+        "30" -> "Last 30 days"
+        "all" -> "All time"
+        else -> (if (f.from.isNotBlank()) f.from else "the start") + " to " + (if (f.to.isNotBlank()) f.to else "today")
+    }
+    val k = when (f.kind) { 'b' -> "Purchases only"; 's' -> "Sales only"; else -> "Buys and sells" }
+    val i = if (f.itemF == 0) "all items" else (items[f.itemF]?.name ?: "Item #${f.itemF}")
+    return "$p  ·  $k  ·  $i"
+}
+
 private val FULL = DateTimeFormatter.ofPattern("dd MMM HH:mm", Locale.UK)
 private val CLOCK = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.UK)
 private val DAYF = DateTimeFormatter.ofPattern("EEE, dd MMM yyyy", Locale.UK)
@@ -142,6 +168,22 @@ object Torn {
         val er = j.optJSONObject("error")
         if (er != null) throw ApiError(er.optInt("code"), ERR[er.optInt("code")] ?: er.optString("error"))
         return j
+    }
+
+    /** Names and market values for many items in one request, which is more reliable than one request per item. */
+    fun catalog(k: String, ids: Set<Int>): Map<Int, ItemInfo> {
+        val o = call(k, "torn", "items").optJSONObject("items") ?: return emptyMap()
+        val out = HashMap<Int, ItemInfo>()
+        val now = System.currentTimeMillis()
+        for (id in ids) {
+            val e = o.optJSONObject(id.toString()) ?: continue
+            val n = e.optString("name")
+            if (n.isEmpty()) continue
+            var m = e.optLong("market_value")
+            if (m == 0L) m = e.optJSONObject("value")?.optLong("market_price") ?: 0L
+            out[id] = ItemInfo(n, m, now)
+        }
+        return out
     }
 
     /** Name and market value of one item. */

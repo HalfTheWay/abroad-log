@@ -13,9 +13,12 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -23,6 +26,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -30,9 +34,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -46,11 +52,14 @@ import kotlinx.coroutines.delay
 /* Design Read: personal game companion for one Torn player, glass panels over a dark Torn-like field, ENERGY 1 / RHYTHM 2 / MOTION 2.
    Reasons (R-31):
    - Single fixed dark theme by owner request, no light/dark toggle.
-   - Glass is owner-directed. Here it is a translucent panel with a hairline edge, no blur at all, so nothing is expensive to draw (R-10 satisfied).
-   - Backdrop blobs are radial gradients whose hue encodes the player state (home green, flying teal/blue, abroad amber). Owner asked for moving color.
-     Motion has a pause button and stops under the system "remove animations" setting.
+   - Glass is owner-directed: a translucent panel with a hairline edge and no blur, so nothing is expensive to draw (R-10 satisfied).
+     The only blur is the background while a long task runs, because the owner asked for it and it lasts seconds.
+   - Backdrop blobs are radial gradients whose hue encodes the player state (home green, flying teal/blue, abroad amber).
+     Motion can be switched off and stops under the system "remove animations" setting.
    - System sans-serif (Roboto): zero load time, readable at small sizes.
-   - Four tabs (Live, History, Summary, Settings) because each answers a different question, and the long lists scroll on their own tab.
+   - One centered column (max 840dp) holds the header, tabs and content, so every edge lines up on the tablet.
+   - Choices are made in one place: a single filter sheet with an Apply button, no stacked menus and no live re-filtering while typing.
+   - Every button answers with a short message, so nothing looks dead.
    - Focal point: the flight countdown. One accent: green. */
 val Bg = Color(0xFF161A14)
 val Tx = Color(0xFFEEF1EA)
@@ -82,12 +91,51 @@ fun Root(vm: Vm) {
     }
     val sn = u.snap
     val mode = if (sn?.trip != null) "flying" else if (sn?.state == "Abroad") "abroad" else "home"
+    // The busy card only appears if the task lasts more than a moment, so quick actions do not flash it.
+    val working = u.busy != null && !u.hidden
+    var show by remember { mutableStateOf(false) }
+    LaunchedEffect(working) {
+        if (!working) show = false else { delay(250); show = true }
+    }
     Box(Modifier.fillMaxSize().background(Bg)) {
         Blobs(mode, u.motion && !reduce)
-        Surface(Modifier.fillMaxSize(), color = Color.Transparent, contentColor = Tx) {
-            Box(Modifier.fillMaxSize().safeDrawingPadding()) {
-                if (u.setup) Setup(vm, u) else Main(vm, u)
+        Box(Modifier.fillMaxSize().then(if (show) Modifier.blur(16.dp) else Modifier)) {
+            Surface(Modifier.fillMaxSize(), color = Color.Transparent, contentColor = Tx) {
+                Box(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
+                    Box(Modifier.widthIn(max = 840.dp).fillMaxSize()) {
+                        if (u.setup) Setup(vm, u) else Main(vm, u)
+                    }
+                }
             }
+        }
+        if (show && u.busy != null) BusyOverlay(u.busy!!, u.busyDetail, if (u.hideable) ({ vm.hideBusy() }) else null)
+        val m = u.msg
+        if (m != null) {
+            Box(Modifier.fillMaxSize().safeDrawingPadding().padding(bottom = 24.dp), contentAlignment = Alignment.BottomCenter) {
+                Text(
+                    m, color = Tx,
+                    modifier = Modifier.clip(RoundedCornerShape(24.dp)).background(Color(0xF0222B1F))
+                        .border(1.dp, Edge, RoundedCornerShape(24.dp)).padding(horizontal = 18.dp, vertical = 12.dp)
+                        .semantics { liveRegion = LiveRegionMode.Polite }
+                )
+            }
+        }
+    }
+}
+
+/** Shown over a blurred screen while something takes time. Long tasks can be sent to the background. */
+@Composable
+fun BusyOverlay(msg: String, detail: String?, onHide: (() -> Unit)?) {
+    Box(
+        Modifier.fillMaxSize().background(Color(0x66000000))
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { },
+        contentAlignment = Alignment.Center
+    ) {
+        Glass(Modifier.widthIn(max = 360.dp).padding(24.dp), gap = 14.dp) {
+            Text(msg, fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            LinearProgressIndicator(Modifier.fillMaxWidth(), color = Ac, trackColor = Color(0x33FFFFFF))
+            if (detail != null) Text(detail, color = Mu, fontSize = 13.sp)
+            if (onHide != null) Btn("Continue in background", modifier = Modifier.fillMaxWidth()) { onHide() }
         }
     }
 }
@@ -145,7 +193,7 @@ fun Glass(modifier: Modifier = Modifier, gap: Dp = 0.dp, content: @Composable Co
 
 @Composable
 fun H2(t: String) {
-    Text(t, color = Mu, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 6.dp).semantics { heading() })
+    Text(t, color = Mu, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 4.dp).semantics { heading() })
 }
 
 @Composable
@@ -165,56 +213,79 @@ fun Note(t: String, err: Boolean = false) {
 }
 
 @Composable
-fun Btn(t: String, primary: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
-    val m = Modifier.heightIn(min = 48.dp)
-    if (primary) Button(onClick, m, enabled = enabled, shape = RoundedCornerShape(6.dp)) { Text(t, fontWeight = FontWeight.Bold) }
-    else OutlinedButton(onClick, m, enabled = enabled, shape = RoundedCornerShape(6.dp)) { Text(t) }
+fun Btn(
+    t: String, primary: Boolean = false, enabled: Boolean = true, modifier: Modifier = Modifier,
+    danger: Boolean = false, onClick: () -> Unit
+) {
+    val m = modifier.heightIn(min = 48.dp)
+    val shape = RoundedCornerShape(6.dp)
+    if (primary) {
+        Button(onClick, m, enabled = enabled, shape = shape) { Text(t, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center) }
+    } else {
+        OutlinedButton(
+            onClick, m, enabled = enabled, shape = shape,
+            colors = if (danger) ButtonDefaults.outlinedButtonColors(contentColor = Er) else ButtonDefaults.outlinedButtonColors()
+        ) { Text(t, textAlign = TextAlign.Center) }
+    }
+}
+
+/** A switch with a plain-language explanation, used for every on/off setting. */
+@Composable
+fun ToggleRow(title: String, desc: String, on: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 56.dp)
+            .toggleable(value = on, role = Role.Switch, onValueChange = onChange),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title)
+            Text(desc, color = Mu, fontSize = 12.sp)
+        }
+        Spacer(Modifier.width(12.dp))
+        Switch(checked = on, onCheckedChange = null)
+    }
 }
 
 @Composable
-fun CheckRow(t: String, on: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            .toggleable(value = on, enabled = enabled, role = Role.Checkbox, onValueChange = onChange),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Checkbox(checked = on, onCheckedChange = null, enabled = enabled)
-        Spacer(Modifier.width(10.dp))
-        Text(t, Modifier.weight(1f))
+fun Step(n: Int, title: String, desc: String) {
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
+        Box(Modifier.size(28.dp).clip(CircleShape).background(Ac), contentAlignment = Alignment.Center) {
+            Text(n.toString(), color = Color(0xFF10200A), fontWeight = FontWeight.Bold)
+        }
+        Column(Modifier.weight(1f)) {
+            Text(title, fontWeight = FontWeight.Bold)
+            Text(desc, color = Mu, fontSize = 13.sp)
+        }
     }
 }
 
 @Composable
 fun Setup(vm: Vm, u: UI) {
     val ctx = LocalContext.current
-    var title by remember { mutableStateOf("Abroad Log") }
-    var sp by remember { mutableStateOf(true) }
-    var sl by remember { mutableStateOf(true) }
     var k by remember { mutableStateOf("") }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 560.dp).verticalScroll(rememberScrollState()).padding(16.dp)) {
-            Glass(gap = 12.dp) {
-                Text("Connect your Torn API key", fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() })
-                Note("The key stays on this phone, encrypted, and is sent only to api.torn.com. A Custom key with basic, travel, profile and log is enough. Create one first, then paste it below.")
-                OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), label = { Text("Key name") }, singleLine = true)
-                Text("Selections to include", color = Mu)
-                CheckRow("basic (required)", true, false) {}
-                CheckRow("travel (required)", true, false) {}
-                CheckRow("profile (life bar)", sp) { sp = it }
-                CheckRow("log (abroad buy and sell history)", sl) { sl = it }
-                Btn("Open Torn key page with these selections", true) {
-                    val sel = buildList { add("basic"); add("travel"); if (sp) add("profile"); if (sl) add("log") }.joinToString(",")
+            Glass(gap = 14.dp) {
+                Text("Connect your Torn account", fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() })
+                Text(
+                    "Abroad Log reads your flights and abroad purchases from Torn. It never changes anything on your account, and the key stays on this phone, encrypted.",
+                    color = Mu
+                )
+                Step(1, "Create a key", "Tap the button below. Torn opens a page with the right permissions already filled in. Confirm to create the key.")
+                Btn("Open the Torn key page", true, modifier = Modifier.fillMaxWidth()) {
                     val url = "https://www.torn.com/preferences.php#tab=api?&step=addNewKey&title=" +
-                        Uri.encode(title.ifBlank { "Abroad Log" }) + "&user=" + sel
+                        Uri.encode("Abroad Log") + "&user=basic,travel,profile,log"
                     ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                 }
+                Step(2, "Copy the key", "Torn shows a key of 16 letters and numbers. Copy all of it.")
+                Step(3, "Paste it here", "Then tap Verify. A Full Access key also works.")
                 OutlinedTextField(
-                    k, { k = it }, Modifier.fillMaxWidth(), label = { Text("Paste your API key") },
+                    k, { k = it }, Modifier.fillMaxWidth(), label = { Text("Your API key") },
                     singleLine = true, visualTransformation = PasswordVisualTransformation()
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Btn(if (u.verifying) "Verifying..." else "Verify and save", true, !u.verifying) { vm.verify(k.trim(), sp, sl) }
-                    if (u.key.isNotEmpty()) Btn("Cancel") { vm.cancelSetup() }
+                    Btn(if (u.verifying) "Checking..." else "Verify and save", true, !u.verifying, Modifier.weight(1f)) { vm.verify(k.trim()) }
+                    if (u.key.isNotEmpty()) Btn("Cancel", modifier = Modifier.weight(1f)) { vm.cancelSetup() }
                 }
                 val m = u.setupMsg
                 if (m != null) Note(m, u.setupErr)
@@ -247,35 +318,37 @@ fun Main(vm: Vm, u: UI) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ClockText(tct: Boolean) {
+    val now by rememberNow()
+    Text(clock(now, tct), color = Mu, style = NUM, fontSize = 13.sp)
+}
+
 @Composable
 fun Header(vm: Vm, u: UI) {
-    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("Abroad Log", fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f).semantics { heading() })
-            val now by rememberNow()
-            Text(clock(now, u.tct), color = Mu, style = NUM)
+    val sn = u.snap
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Abroad Log", fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() })
+            Text(
+                if (u.pulling) "Refreshing..." else if (sn != null) "Updated " + clock(sn.at, u.tct) else "Waiting for Torn...",
+                color = Mu, fontSize = 12.sp, style = NUM
+            )
         }
-        FlowRow(
-            Modifier.padding(top = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Btn("Time: " + (if (u.tct) "TCT" else "Local")) { vm.toggleTct() }
-            Btn("Motion: " + (if (u.motion) "On" else "Off")) { vm.toggleMotion() }
-            Btn("Refresh") { vm.kick() }
-        }
+        Column(horizontalAlignment = Alignment.End) { ClockText(u.tct) }
+        Spacer(Modifier.width(12.dp))
+        Btn("Refresh", enabled = !u.pulling) { vm.kick() }
     }
 }
 
 @Composable
 fun LiveTab(vm: Vm, u: UI) {
-    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        val wide = maxWidth >= 720.dp
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val wide = maxWidth >= 640.dp
         val sn = u.snap
         val er = u.error
         Column(
-            Modifier.widthIn(max = 1100.dp).fillMaxWidth().verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             if (er != null) Glass {
@@ -284,15 +357,15 @@ fun LiveTab(vm: Vm, u: UI) {
             if (sn == null) {
                 if (er == null) Skeleton()
             } else {
-                FlightCard(sn, u.tct) { vm.kick() }
+                StatusCard(sn, u.tct) { vm.kick() }
                 if (wide) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        Box(Modifier.weight(1f)) { PlayerCard(sn) }
-                        Box(Modifier.weight(1f)) { LatestCard(u) }
+                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        PlayerCard(sn, Modifier.weight(1f).fillMaxHeight())
+                        LatestCard(vm, u, Modifier.weight(1f).fillMaxHeight())
                     }
                 } else {
                     PlayerCard(sn)
-                    LatestCard(u)
+                    LatestCard(vm, u)
                 }
             }
         }
@@ -310,30 +383,37 @@ fun Countdown(arrMs: Long, onLanded: () -> Unit) {
     }
 }
 
+/** Plain-language answer to "where am I and what do I do now". */
+fun plain(sn: Snap): Pair<String, String> = when (sn.state) {
+    "Abroad" -> sn.desc.ifBlank { "Abroad" } to "You are abroad. Your purchases show up in History after a short delay."
+    "Okay" -> "In Torn City" to "You are not traveling. Flight alerts are set up automatically when you take off."
+    else -> sn.state.ifBlank { "Unknown" } to sn.desc
+}
+
 @Composable
-fun FlightCard(sn: Snap, tct: Boolean, onLanded: () -> Unit) {
+fun StatusCard(sn: Snap, tct: Boolean, onLanded: () -> Unit) {
     Glass {
-        H2("Flight")
+        H2("Where you are")
         val t = sn.trip
         if (t != null) {
-            Text(if (t.dest == "Torn") "Returning to Torn" else "Flying to ${t.dest}", fontSize = 20.sp)
+            Text(if (t.dest == "Torn") "Flying back to Torn" else "Flying to ${t.dest}", fontSize = 20.sp)
             Countdown(t.arrMs, onLanded)
+            Text("until landing", color = Mu)
             Spacer(Modifier.height(10.dp))
-            KV("Lands", fmt(t.arr, tct))
-            KV("Departed", fmt(t.dep, tct))
+            KV("Lands at", fmt(t.arr, tct))
             KV("Plane", Torn.plane(t))
-            KV("Round trip at this speed", dur(2 * (t.arr - t.dep)))
         } else {
-            Text(sn.desc.ifBlank { "Status unknown" }, fontSize = 20.sp)
+            val (head, hint) = plain(sn)
+            Text(head, fontSize = 20.sp)
             Spacer(Modifier.height(10.dp))
-            Note("No flight in progress." + (if (sn.state == "Abroad") " You are abroad, so the buy and sell log is the one to watch." else ""))
+            if (hint.isNotBlank()) Note(hint)
         }
     }
 }
 
 @Composable
-fun PlayerCard(sn: Snap) {
-    Glass {
+fun PlayerCard(sn: Snap, modifier: Modifier = Modifier) {
+    Glass(modifier) {
         H2("Player")
         KV("Name", "${sn.name} [${sn.id}]")
         KV("Level", sn.level.toString())
@@ -353,15 +433,17 @@ fun PlayerCard(sn: Snap) {
 }
 
 @Composable
-fun LatestCard(u: UI) {
-    Glass(gap = 8.dp) {
+fun LatestCard(vm: Vm, u: UI, modifier: Modifier = Modifier) {
+    Glass(modifier, gap = 8.dp) {
         H2("Latest abroad activity")
-        val hm = u.histMsg
         when {
-            !u.logOn -> Note("The log is off. Change the key and include the log selection to see purchases and sales.")
-            u.logDenied -> Note("Your key cannot read the log. Use a key with the log selection.", true)
-            u.rows.isEmpty() -> Note(hm ?: "No abroad purchases or sales yet.")
-            else -> u.rows.take(3).forEach { LogItem(it, u.tct, u.items, u.areas) }
+            !u.logOn -> Note("The log is off. Change the key to one with the log permission to see purchases and sales.")
+            u.logDenied -> Note("This key cannot read the log. Use a key with the log permission.", true)
+            u.rows.isEmpty() -> Note(if (u.histBusy) "Reading your history from Torn..." else "Nothing yet. Buy or sell something abroad and it appears here.")
+            else -> {
+                u.rows.take(3).forEach { LogItem(it, u.tct, u.items, u.areas) }
+                Btn("See all history", modifier = Modifier.fillMaxWidth()) { vm.setTab(1) }
+            }
         }
     }
 }
@@ -371,7 +453,7 @@ fun LogItem(r: LogRow, tct: Boolean, items: Map<Int, ItemInfo>, areas: Map<Int, 
     val col = if (r.kind == 's') Wa else Ac
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(Color(0x47000000)).padding(10.dp)) {
         Row {
-            Text(if (r.kind == 's') "Item abroad sell" else "Item abroad buy", color = col, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text(if (r.kind == 's') "Sold abroad" else "Bought abroad", color = col, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             Text(fmt(r.ts, tct))
         }
         r.items.forEach { x ->

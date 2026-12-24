@@ -6,8 +6,8 @@ import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -21,21 +21,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
 import kotlin.math.abs
-
-/** Rows that pass the period, kind and item filters. Shared by History and Summary. */
-fun filterRows(u: UI): List<LogRow> {
-    val b = bounds(u.period, u.from, u.to, u.tct, System.currentTimeMillis() / 1000)
-    return u.rows.filter { r ->
-        r.ts >= b.first && r.ts < b.second &&
-            (u.kind == 'a' || r.kind == u.kind) &&
-            (u.itemF == 0 || r.items.any { it.id == u.itemF })
-    }
-}
 
 sealed class Block(val key: String) {
     class Day(val k: String, val label: String, val sum: String) : Block("d$k")
@@ -55,7 +50,7 @@ fun blocks(rows: List<LogRow>, visits: List<Visit>, tct: Boolean): List<Block> {
         if (day != lastDay) {
             val s = summarize(byDay[day] ?: emptyList())
             val parts = ArrayList<String>()
-            if (s.bTx > 0) parts.add("${s.bq} items · ${money(s.spent)}")
+            if (s.bTx > 0) parts.add("bought ${s.bq} · ${money(s.spent)}")
             if (s.sTx > 0) parts.add("sold ${s.sq} · ${money(s.sold)}")
             out.add(Block.Day(day, dayLabel(r.ts, tct), parts.joinToString("  ·  ")))
             lastDay = day
@@ -75,85 +70,147 @@ fun blocks(rows: List<LogRow>, visits: List<Visit>, tct: Boolean): List<Block> {
     return out
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+// ---------------------------------------------------------------------- filter: one line, one sheet, one Apply button
+
 @Composable
-fun FilterBar(vm: Vm, u: UI) {
-    Glass(gap = 8.dp) {
-        H2("Filters")
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("today" to "Today", "yest" to "Yesterday", "7" to "7 days", "30" to "30 days", "all" to "All", "custom" to "Custom")
-                .forEach { (k, l) -> FilterChip(selected = u.period == k, onClick = { vm.setPeriod(k) }, label = { Text(l) }) }
-        }
-        if (u.period == "custom") {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(u.from, { vm.setFrom(it) }, Modifier.weight(1f), label = { Text("From") }, placeholder = { Text("YYYY-MM-DD") }, singleLine = true)
-                OutlinedTextField(u.to, { vm.setTo(it) }, Modifier.weight(1f), label = { Text("To") }, placeholder = { Text("YYYY-MM-DD") }, singleLine = true)
+fun FilterLine(vm: Vm, u: UI) {
+    var open by remember { mutableStateOf(false) }
+    Glass {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Showing", color = Mu, fontSize = 12.sp)
+                Text(filtText(u.filt, u.items), fontWeight = FontWeight.Medium)
+                Text("${u.view.rows.size} entries", color = Mu, fontSize = 12.sp)
             }
-            Text("Leave one empty for an open range. Dates follow " + (if (u.tct) "TCT." else "your local time."), color = Mu, fontSize = 12.sp)
+            Spacer(Modifier.width(12.dp))
+            Btn("Change filter", true) { open = true }
         }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf('a' to "All", 'b' to "Buy", 's' to "Sell")
-                .forEach { (k, l) -> FilterChip(selected = u.kind == k, onClick = { vm.setKind(k) }, label = { Text(l) }) }
-        }
-        var open by remember { mutableStateOf(false) }
-        val ids = remember(u.rows) { u.rows.flatMap { it.items }.map { it.id }.filter { it > 0 }.toSet() }
-        Box {
-            OutlinedButton(onClick = { open = true }, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text(if (u.itemF == 0) "All items" else (u.items[u.itemF]?.name ?: "Item #${u.itemF}"))
-            }
-            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-                DropdownMenuItem(text = { Text("All items") }, onClick = { vm.setItem(0); open = false })
-                ids.sortedBy { u.items[it]?.name ?: "" }.forEach { id ->
-                    DropdownMenuItem(text = { Text(u.items[id]?.name ?: "Item #$id") }, onClick = { vm.setItem(id); open = false })
+    }
+    if (open) FilterSheet(vm, u) { open = false }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun FilterSheet(vm: Vm, u: UI, onClose: () -> Unit) {
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var d by remember { mutableStateOf(u.filt) }
+    var step by remember { mutableStateOf(0) }
+    ModalBottomSheet(onDismissRequest = onClose, sheetState = sheet, containerColor = Color(0xFF1C2319), contentColor = Tx) {
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            if (step == 0) {
+                Text("Filter your history", fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() })
+                Text("Choose what you want to see, then tap Apply.", color = Mu)
+
+                Text("Period", color = Mu, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("today" to "Today", "yest" to "Yesterday", "7" to "7 days", "30" to "30 days", "all" to "All time", "custom" to "Pick dates")
+                        .forEach { (k, l) ->
+                            FilterChip(selected = d.period == k, onClick = { d = d.copy(period = k) }, label = { Text(l) })
+                        }
                 }
+                if (d.period == "custom") {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Btn("From: " + d.from.ifBlank { "any" }, modifier = Modifier.weight(1f)) { step = 1 }
+                        Btn("To: " + d.to.ifBlank { "today" }, modifier = Modifier.weight(1f)) { step = 2 }
+                    }
+                }
+
+                Text("Type", color = Mu, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf('a' to "All", 'b' to "Bought", 's' to "Sold").forEach { (k, l) ->
+                        FilterChip(
+                            selected = d.kind == k, onClick = { d = d.copy(kind = k) }, modifier = Modifier.weight(1f),
+                            label = { Text(l, Modifier.fillMaxWidth(), textAlign = TextAlign.Center) }
+                        )
+                    }
+                }
+
+                Text("Item", color = Mu, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                val ids = u.rows.flatMap { it.items }.map { it.id }.filter { it > 0 }.toSet().sortedBy { u.items[it]?.name ?: "~" }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = d.itemF == 0, onClick = { d = d.copy(itemF = 0) }, label = { Text("All items") })
+                    ids.forEach { id ->
+                        FilterChip(selected = d.itemF == id, onClick = { d = d.copy(itemF = id) }, label = { Text(u.items[id]?.name ?: "Item #$id") })
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Btn("Reset", modifier = Modifier.weight(1f)) { d = Filt() }
+                    Btn("Apply", true, modifier = Modifier.weight(1f)) { vm.applyFilter(d); onClose() }
+                }
+            } else {
+                val which = if (step == 1) "From" else "To"
+                DatePick(
+                    "$which which day?", runCatching { LocalDate.parse(if (step == 1) d.from else d.to) }.getOrNull(),
+                    onDone = { day -> d = if (step == 1) d.copy(from = day.toString()) else d.copy(to = day.toString()); step = 0 },
+                    onBack = { step = 0 }
+                )
             }
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DatePick(title: String, initial: LocalDate?, onDone: (LocalDate) -> Unit, onBack: () -> Unit) {
+    val ps = rememberDatePickerState(
+        initialSelectedDateMillis = (initial ?: LocalDate.now()).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+    )
+    Text(title, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() })
+    DatePicker(state = ps, showModeToggle = false)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Btn("Back", modifier = Modifier.weight(1f)) { onBack() }
+        Btn("Use this date", true, modifier = Modifier.weight(1f)) {
+            val ms = ps.selectedDateMillis
+            if (ms != null) onDone(Instant.ofEpochMilli(ms).atZone(ZoneOffset.UTC).toLocalDate()) else onBack()
+        }
+    }
+}
+
+// ---------------------------------------------------------------------- history
+
 @Composable
 fun HistoryTab(vm: Vm, u: UI) {
-    val rows = remember(u.rows, u.period, u.from, u.to, u.itemF, u.kind, u.tct) { filterRows(u) }
-    val all = remember(rows, u.visits, u.tct) { blocks(rows, u.visits, u.tct) }
-    var limit by remember { mutableStateOf(60) }
+    var limit by remember(u.filt) { mutableStateOf(60) }
+    val all = u.view.blocks
     val shown = all.take(limit)
-    val hm = u.histMsg
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        LazyColumn(
-            Modifier.widthIn(max = 800.dp).fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            item(key = "filters") { FilterBar(vm, u) }
-            if (hm != null) item(key = "msg") { Glass { Note(hm) } }
-            if (all.isEmpty()) {
-                item(key = "empty") {
-                    Glass {
-                        Note(
-                            when {
-                                !u.logOn -> "The log is off. Change the key and include the log selection."
-                                u.logDenied -> "Your key cannot read the log. Use a key with the log selection."
-                                u.rows.isEmpty() -> "No transactions yet. Your history is pulled from the Torn log, and the first pull can take a moment."
-                                else -> "Nothing under this filter. Try a longer period or All items."
-                            },
-                            u.logDenied
-                        )
-                    }
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        item(key = "filter") { FilterLine(vm, u) }
+        if (u.histBusy) item(key = "sync") { Text("Updating from Torn...", color = Mu, fontSize = 12.sp) }
+        if (all.isEmpty()) {
+            item(key = "empty") {
+                Glass {
+                    Note(
+                        when {
+                            !u.logOn -> "The log is off. Change the key to one with the log permission."
+                            u.logDenied -> "This key cannot read the log. Use a key with the log permission."
+                            u.rows.isEmpty() -> "No transactions yet. Your history is pulled from Torn, and the first pull can take a moment."
+                            else -> "Nothing matches this filter. Tap Change filter and pick a longer period."
+                        },
+                        u.logDenied
+                    )
                 }
             }
-            items(shown, key = { it.key }) { b ->
-                when (b) {
-                    is Block.Day -> Row(Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                        Text(b.label, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                        Text(b.sum, color = Mu, fontSize = 12.sp)
-                    }
-                    is Block.Flight -> FlightBlock(b, u)
-                    is Block.One -> LogItem(b.r, u.tct, u.items, u.areas)
+        }
+        items(shown, key = { it.key }) { b ->
+            when (b) {
+                is Block.Day -> Row(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                    Text(b.label, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                    Text(b.sum, color = Mu, fontSize = 12.sp)
                 }
+                is Block.Flight -> FlightBlock(b, u)
+                is Block.One -> LogItem(b.r, u.tct, u.items, u.areas)
             }
-            if (all.size > limit) {
-                item(key = "more") { Btn("Show more (${all.size - limit} left)") { limit += 60 } }
-            }
+        }
+        if (all.size > limit) {
+            item(key = "more") { Btn("Show more (${all.size - limit} left)", modifier = Modifier.fillMaxWidth()) { limit += 60 } }
         }
     }
 }
@@ -171,7 +228,7 @@ fun FlightBlock(b: Block.Flight, u: UI) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(Modifier.weight(1f)) {
-                Text((if (open) "▾ " else "▸ ") + name, fontWeight = FontWeight.Bold)
+                Text((if (open) "▾ " else "▸ ") + name + " trip", fontWeight = FontWeight.Bold)
                 Text("${b.rows.size} transactions · $preview", color = Mu, fontSize = 13.sp)
             }
             Column(horizontalAlignment = Alignment.End) {
@@ -187,38 +244,36 @@ fun FlightBlock(b: Block.Flight, u: UI) {
     }
 }
 
+// ---------------------------------------------------------------------- summary
+
 @Composable
 fun SummaryTab(vm: Vm, u: UI) {
-    val rows = remember(u.rows, u.period, u.from, u.to, u.itemF, u.kind, u.tct) { filterRows(u) }
-    val s = remember(rows) { summarize(rows) }
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        Column(
-            Modifier.widthIn(max = 800.dp).fillMaxWidth().verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            FilterBar(vm, u)
-            if (rows.isEmpty()) {
-                Glass { Note(if (u.rows.isEmpty()) "No transactions yet." else "Nothing under this filter. Try a longer period or All items.") }
-            } else {
-                Glass {
-                    H2("Totals")
-                    if (s.bTx > 0) KV("Total spent", money(s.spent))
-                    if (s.sTx > 0) KV("Total sold", money(s.sold))
-                    if (s.bTx > 0) KV("Items bought", s.bq.toString())
-                    if (s.sTx > 0) KV("Items sold", s.sq.toString())
-                    KV("Transactions", (s.bTx + s.sTx).toString())
-                    if (s.bq > 0) KV("Average per item", money(s.spent / s.bq))
-                }
-                Glass(gap = 6.dp) {
-                    H2("By item")
-                    s.items.forEach { ItemSumRow(it, u.items) }
-                }
-                Text(
-                    "Market value is Torn's market value, not the actual selling price, and it is before selling fees.",
-                    color = Mu, fontSize = 12.sp
-                )
+    val s = u.view.sum
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        FilterLine(vm, u)
+        if (u.view.rows.isEmpty()) {
+            Glass { Note(if (u.rows.isEmpty()) "No transactions yet." else "Nothing matches this filter. Tap Change filter and pick a longer period.") }
+        } else {
+            Glass {
+                H2("Totals")
+                if (s.bTx > 0) KV("Total spent", money(s.spent))
+                if (s.sTx > 0) KV("Total sold", money(s.sold))
+                if (s.bTx > 0) KV("Items bought", s.bq.toString())
+                if (s.sTx > 0) KV("Items sold", s.sq.toString())
+                KV("Transactions", (s.bTx + s.sTx).toString())
+                if (s.bq > 0) KV("Average price per item bought", money(s.spent / s.bq))
             }
+            Glass(gap = 6.dp) {
+                H2("By item")
+                s.items.forEach { ItemSumRow(it, u.items) }
+            }
+            Text(
+                "Market value is Torn's market value, not the real selling price, and it is before selling fees.",
+                color = Mu, fontSize = 12.sp
+            )
         }
     }
 }
@@ -237,7 +292,7 @@ fun ItemSumRow(a: ItemSum, items: Map<Int, ItemInfo>) {
             val mk = info?.market ?: 0L
             val diff: Long? = if (mk > 0 && avg > 0) mk - avg else null
             val market = if (mk > 0) " · market " + money(mk) else ""
-            val d = if (diff != null) " (" + (if (diff >= 0) "+" else "-") + money(abs(diff)) + "/pcs)" else ""
+            val d = if (diff != null) " (" + (if (diff >= 0) "+" else "-") + money(abs(diff)) + " each)" else ""
             Text("${a.bq} pcs · avg ${money(avg)} · bought ${a.bn}x$market$d", color = Mu, fontSize = 12.sp)
         }
         if (a.sn > 0) {
@@ -247,32 +302,22 @@ fun ItemSumRow(a: ItemSum, items: Map<Int, ItemInfo>) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+// ---------------------------------------------------------------------- settings
+
 @Composable
-fun AlertsCard(vm: Vm, u: UI, askPermission: () -> Unit) {
-    Glass(gap = 4.dp) {
-        H2("Arrival alerts")
-        Text("Notify me before landing", color = Mu)
-        FlowRow {
-            Alerts.IV.forEach { m ->
-                Box(Modifier.width(150.dp)) {
-                    CheckRow(if (m > 0) "$m min" else "On landing", m in u.mins) { vm.setMin(m, it) }
+fun MinuteChips(vm: Vm, u: UI) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Alerts.IV.chunked(4).forEach { row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { m ->
+                    FilterChip(
+                        selected = m in u.mins, onClick = { vm.setMin(m, m !in u.mins) }, modifier = Modifier.weight(1f),
+                        label = { Text(if (m > 0) "$m min" else "On landing", Modifier.fillMaxWidth(), textAlign = TextAlign.Center) }
+                    )
                 }
+                repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
-        CheckRow("Countdown in the notification shade while flying", u.live) { vm.toggleLive() }
-        CheckRow("Alarm sound on landing", u.alarm) { vm.toggleAlarm() }
-        CheckRow("Check for flights while the app is closed", u.bg) { vm.toggleBg() }
-        Text(
-            "While closed, the check runs about every 15 minutes (the Android minimum), so a flight shorter than that can be missed. Open the app after takeoff to be sure.",
-            color = Mu, fontSize = 12.sp
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Btn("Allow notifications") { askPermission() }
-            Btn("Send test in 5 s") { vm.test() }
-        }
-        val s = if (u.sched > 0) "${u.sched} alert" + (if (u.sched > 1) "s" else "") + " scheduled for this flight." else "No alerts scheduled."
-        Note("Notifications: " + (if (u.notif) "allowed" else "not allowed yet") + ". " + s)
     }
 }
 
@@ -280,59 +325,85 @@ fun AlertsCard(vm: Vm, u: UI, askPermission: () -> Unit) {
 fun SettingsTab(vm: Vm, u: UI) {
     val ctx = LocalContext.current
     val perm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
-        vm.onNotif()
+        vm.onNotif(ok)
         if (!ok && Build.VERSION.SDK_INT >= 33) {
             ctx.startActivity(
                 Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName)
             )
         }
     }
+    val ask = { if (Build.VERSION.SDK_INT >= 33) perm.launch(Manifest.permission.POST_NOTIFICATIONS) else vm.onNotif(true) }
     val csv = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri -> if (uri != null) vm.exportCsv(uri) }
     val json = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri -> if (uri != null) vm.exportJson(uri) }
     val imp = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) vm.importJson(uri) }
     var confirm by remember { mutableStateOf(false) }
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        Column(
-            Modifier.widthIn(max = 800.dp).fillMaxWidth().verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Glass(gap = 8.dp) {
-                H2("API key")
-                Text("The key is saved on this phone, encrypted with the Android Keystore, and is only sent to api.torn.com. A Custom key with basic, travel, profile and log is enough.", color = Mu)
-                Btn("Change key") { vm.changeKey() }
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Glass(gap = 10.dp) {
+            H2("Display")
+            Text("Time zone", color = Mu)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = !u.tct, onClick = { vm.setTct(false) }, modifier = Modifier.weight(1f),
+                    label = { Text("My phone's time", Modifier.fillMaxWidth(), textAlign = TextAlign.Center) }
+                )
+                FilterChip(
+                    selected = u.tct, onClick = { vm.setTct(true) }, modifier = Modifier.weight(1f),
+                    label = { Text("Torn time (TCT)", Modifier.fillMaxWidth(), textAlign = TextAlign.Center) }
+                )
             }
-            AlertsCard(vm, u) {
-                if (Build.VERSION.SDK_INT >= 33) perm.launch(Manifest.permission.POST_NOTIFICATIONS) else vm.onNotif()
-            }
-            Glass(gap = 8.dp) {
-                H2("Abroad history")
-                Text("${u.rows.size} entries stored on this phone. They are pulled from the Torn log, so a new phone only needs the same key.", color = Mu)
-                val t = u.toast
-                if (t != null) Note(t)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Btn("Export CSV") { csv.launch("abroad-log.csv") }
-                    Btn("Export JSON") { json.launch("abroad-log.json") }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Btn("Import JSON") { imp.launch(arrayOf("application/json", "text/plain", "*/*")) }
-                    Btn("Full re-sync", enabled = !u.histBusy) { vm.fullResync() }
-                }
-                Btn("Delete local history") { confirm = true }
-            }
-            Glass(gap = 4.dp) {
-                H2("Areas")
-                Text("Torn only stores an area number for each purchase. Names are learned when you fly out of Torn.", color = Mu)
-                if (u.areas.isEmpty()) Text("None learned yet.", color = Mu)
-                u.areas.entries.sortedBy { it.key }.forEach { KV("Area ${it.key}", it.value) }
-            }
-            Text("Abroad Log 2.1", color = Mu, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+            ToggleRow("Moving background", "A slow color drift behind the screen. Turn it off to save battery.", u.motion) { vm.toggleMotion() }
         }
+        Glass(gap = 10.dp) {
+            H2("Arrival alerts")
+            if (u.notif) Note("Notifications are on. " + (if (u.sched > 0) "${u.sched} alert" + (if (u.sched > 1) "s are" else " is") + " set for this flight." else "Alerts are set automatically when you take off."))
+            else {
+                Note("Notifications are off, so no alert can reach you.", true)
+                Btn("Allow notifications", true, modifier = Modifier.fillMaxWidth()) { ask() }
+            }
+            Text("Alert me before landing", color = Mu)
+            MinuteChips(vm, u)
+            ToggleRow("Countdown while flying", "Shows a live countdown in your notifications until you land.", u.live) { vm.toggleLive() }
+            ToggleRow("Alarm sound on landing", "Uses a louder alarm sound for the landing alert.", u.alarm) { vm.toggleAlarm() }
+            ToggleRow(
+                "Check while the app is closed",
+                "Looks for new flights about every 15 minutes (the Android minimum). A flight shorter than that can be missed, so open the app after takeoff to be sure.",
+                u.bg
+            ) { vm.toggleBg() }
+            Btn("Send a test alert", modifier = Modifier.fillMaxWidth()) { vm.test() }
+        }
+        Glass(gap = 8.dp) {
+            H2("History and data")
+            Text("${u.rows.size} entries are stored on this phone. They come from your Torn log, so a new phone only needs the same key.", color = Mu)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Btn("Export CSV (spreadsheet)", modifier = Modifier.weight(1f)) { csv.launch("abroad-log.csv") }
+                Btn("Save backup (JSON)", modifier = Modifier.weight(1f)) { json.launch("abroad-log.json") }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Btn("Restore backup", modifier = Modifier.weight(1f)) { imp.launch(arrayOf("application/json", "text/plain", "*/*")) }
+                Btn("Pull history again", enabled = !u.histBusy, modifier = Modifier.weight(1f)) { vm.fullResync() }
+            }
+            Btn("Delete history on this phone", danger = true, modifier = Modifier.fillMaxWidth()) { confirm = true }
+        }
+        Glass(gap = 8.dp) {
+            H2("API key")
+            Text("The key is saved on this phone, encrypted, and is only sent to api.torn.com.", color = Mu)
+            Btn("Change key", modifier = Modifier.fillMaxWidth()) { vm.changeKey() }
+        }
+        Glass(gap = 4.dp) {
+            H2("Countries")
+            Text("Torn stores a number for each country. Names are learned when you fly out of Torn.", color = Mu)
+            if (u.areas.isEmpty()) Text("None learned yet.", color = Mu)
+            u.areas.entries.sortedBy { it.key }.forEach { KV("Area ${it.key}", it.value) }
+        }
+        Text("Abroad Log 2.2", color = Mu, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
     }
     if (confirm) {
         AlertDialog(
             onDismissRequest = { confirm = false },
-            title = { Text("Delete local history?") },
+            title = { Text("Delete history on this phone?") },
             text = { Text("Your data on Torn is not affected. The history is pulled again from the Torn log right away.") },
             confirmButton = { TextButton(onClick = { confirm = false; vm.wipe() }) { Text("Delete") } },
             dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } }
