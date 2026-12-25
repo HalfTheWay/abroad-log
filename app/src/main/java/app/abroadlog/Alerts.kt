@@ -6,7 +6,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
-import android.media.RingtoneManager
+import android.net.Uri
 import android.os.Build
 import android.text.format.DateFormat
 import androidx.core.app.NotificationChannelCompat
@@ -29,8 +29,8 @@ import java.util.concurrent.TimeUnit
 
 /** Exact local alarms keyed to the arrival time, so they fire with the app closed. Re-planned on every refresh. */
 object Alerts {
-    const val CH = "flight"
-    const val CH_ALARM = "landing_alarm"
+    const val CH = "flight_v2"
+    const val CH_ALARM = "landing_alarm_v2"
     const val CH_LIVE = "flight_live"
     private const val LIVE_ID = 2000
     val IV = listOf(30, 15, 10, 5, 2, 1, 0)
@@ -44,9 +44,18 @@ object Alerts {
 
     fun channel(c: Context) {
         val nm = NotificationManagerCompat.from(c)
+        // A channel's sound cannot change after it is created, so the old channels are removed and new ones made.
+        nm.deleteNotificationChannel("flight")
+        nm.deleteNotificationChannel("landing_alarm")
+        // Sounds are addressed by name: resource numbers can change between builds.
+        fun tone(name: String) = Uri.parse("android.resource://${c.packageName}/raw/$name")
+        val soft = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
         nm.createNotificationChannel(
             NotificationChannelCompat.Builder(CH, NotificationManagerCompat.IMPORTANCE_HIGH)
-                .setName("Flight alerts").setVibrationEnabled(true).build()
+                .setName("Flight alerts").setVibrationEnabled(true)
+                .setSound(tone("cabin_chime"), soft).build()
         )
         val attrs = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_ALARM)
@@ -54,7 +63,7 @@ object Alerts {
         nm.createNotificationChannel(
             NotificationChannelCompat.Builder(CH_ALARM, NotificationManagerCompat.IMPORTANCE_HIGH)
                 .setName("Landing alarm").setVibrationEnabled(true)
-                .setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM), attrs).build()
+                .setSound(tone("landing_alarm"), attrs).build()
         )
         nm.createNotificationChannel(
             NotificationChannelCompat.Builder(CH_LIVE, NotificationManagerCompat.IMPORTANCE_LOW)
@@ -121,7 +130,7 @@ object Alerts {
         val live = flag(c, "live", true)
         val alarm = flag(c, "alarm", false)
         val key = if (trip == null || !on) "none|$on" else
-            "${trip.arrMs / 15000}|${trip.dest}|${mins.sorted()}|$live|$alarm"
+            "v2|${trip.arrMs / 15000}|${trip.dest}|${mins.sorted()}|$live|$alarm"
         if (key == p.getString("pk", null)) return p.getInt("pn", 0)
         cancelAll(c)
         var n = 0
@@ -177,7 +186,9 @@ class AlertReceiver : BroadcastReceiver() {
             c, 0, Intent(c, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-        val n = NotificationCompat.Builder(c, i.getStringExtra("ch") ?: Alerts.CH)
+        // Alarms set by the previous version still name the old channels.
+        val ch = if (i.getStringExtra("ch")?.startsWith("landing_alarm") == true) Alerts.CH_ALARM else Alerts.CH
+        val n = NotificationCompat.Builder(c, ch)
             .setSmallIcon(R.drawable.ic_stat)
             .setContentTitle(i.getStringExtra("t"))
             .setContentText(i.getStringExtra("b"))

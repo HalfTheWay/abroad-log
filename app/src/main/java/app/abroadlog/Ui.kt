@@ -3,7 +3,12 @@ package app.abroadlog
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
@@ -108,7 +113,9 @@ fun Root(vm: Vm) {
     LaunchedEffect(working) {
         if (!working) show = false else { delay(250); show = true }
     }
-    val blurR by animateDpAsState(if (show) 16.dp else 0.dp, tween(250), label = "blur")
+    val keyed = u.key.isNotEmpty()
+    val dim = show || (u.setup && keyed)
+    val blurR by animateDpAsState(if (dim) 16.dp else 0.dp, tween(250), label = "blur")
     val keep = remember { Keep() }
     val m = u.msg
     if (m != null) keep.msg = m
@@ -119,19 +126,28 @@ fun Root(vm: Vm) {
         if (reduce) EnterTransition.None else slideInVertically(animationSpec = tween(250), initialOffsetY = { it / 3 }) + fadeIn(tween(250))
     val exitDown: ExitTransition =
         if (reduce) ExitTransition.None else slideOutVertically(animationSpec = tween(200), targetOffsetY = { it / 3 }) + fadeOut(tween(200))
+    // Text outside a Surface would default to black, so the text color is set once for the whole window.
+    CompositionLocalProvider(LocalContentColor provides Tx) {
     Box(Modifier.fillMaxSize().background(Bg)) {
         Blobs(mode, u.motion && !reduce)
         Box(Modifier.fillMaxSize().then(if (blurR > 0.dp) Modifier.blur(blurR) else Modifier)) {
-            Surface(Modifier.fillMaxSize(), color = Color.Transparent, contentColor = Tx) {
-                Box(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
-                    Box(Modifier.widthIn(max = 840.dp).fillMaxSize()) {
-                        if (u.setup) Setup(vm, u) else Main(vm, u)
-                        AnimatedVisibility(visible = u.showFilter && !u.setup, enter = enterUp, exit = exitDown) {
-                            FilterPanel(vm, u)
-                        }
-                    }
+            Box(
+                Modifier.fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
+                contentAlignment = Alignment.TopCenter
+            ) {
+                if (keyed) Main(vm, u, reduce)
+                AnimatedVisibility(visible = u.showFilter && !u.setup, enter = enterUp, exit = exitDown) {
+                    Box(Modifier.widthIn(max = 840.dp).fillMaxSize().navigationBarsPadding()) { FilterPanel(vm, u) }
                 }
             }
+        }
+        AnimatedVisibility(
+            visible = u.setup,
+            enter = if (reduce) EnterTransition.None else fadeIn(tween(250)),
+            exit = if (reduce) ExitTransition.None else fadeOut(tween(250))
+        ) {
+            KeyOverlay(vm, u, reduce)
         }
         AnimatedVisibility(
             visible = show && u.busy != null,
@@ -140,7 +156,7 @@ fun Root(vm: Vm) {
         ) {
             BusyOverlay(keep.busy, keep.detail, if (keep.hide) ({ vm.hideBusy() }) else null)
         }
-        Box(Modifier.fillMaxSize().safeDrawingPadding().padding(bottom = 24.dp), contentAlignment = Alignment.BottomCenter) {
+        Box(Modifier.fillMaxSize().safeDrawingPadding().padding(bottom = if (u.setup) 24.dp else 120.dp), contentAlignment = Alignment.BottomCenter) {
             AnimatedVisibility(visible = m != null, enter = enterUp, exit = exitDown) {
                 Text(
                     keep.msg, color = Tx,
@@ -150,6 +166,7 @@ fun Root(vm: Vm) {
                 )
             }
         }
+    }
     }
 }
 
@@ -276,75 +293,36 @@ fun ToggleRow(title: String, desc: String, on: Boolean, onChange: (Boolean) -> U
     }
 }
 
-@Composable
-fun Step(n: Int, title: String, desc: String) {
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
-        Box(Modifier.size(28.dp).clip(CircleShape).background(Ac), contentAlignment = Alignment.Center) {
-            Text(n.toString(), color = Color(0xFF10200A), fontWeight = FontWeight.Bold)
-        }
-        Column(Modifier.weight(1f)) {
-            Text(title, fontWeight = FontWeight.Bold)
-            Text(desc, color = Mu, fontSize = 13.sp)
-        }
-    }
-}
-
-@Composable
-fun Setup(vm: Vm, u: UI) {
-    val ctx = LocalContext.current
-    var k by remember { mutableStateOf("") }
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        Column(Modifier.widthIn(max = 560.dp).verticalScroll(rememberScrollState()).padding(16.dp)) {
-            Glass(gap = 14.dp) {
-                Text("Connect your Torn account", fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() })
-                Text(
-                    "Abroad Log reads your flights and abroad purchases from Torn. It never changes anything on your account, and the key stays on this phone, encrypted.",
-                    color = Mu
-                )
-                Step(1, "Create a key", "Tap the button below. Torn opens a page with the right permissions already filled in (your log, flights and item names). Confirm to create the key.")
-                Btn("Open the Torn key page", true, modifier = Modifier.fillMaxWidth()) {
-                    val url = "https://www.torn.com/preferences.php#tab=api?&step=addNewKey&title=" +
-                        Uri.encode("Abroad Log") + "&user=basic,travel,profile,log&torn=items"
-                    ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                }
-                Step(2, "Copy the key", "Torn shows a key of 16 letters and numbers. Copy all of it.")
-                Step(3, "Paste it here", "Then tap Verify. A Full Access key also works.")
-                OutlinedTextField(
-                    k, { k = it }, Modifier.fillMaxWidth(), label = { Text("Your API key") },
-                    singleLine = true, visualTransformation = PasswordVisualTransformation()
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Btn(if (u.verifying) "Checking..." else "Verify and save", true, !u.verifying, Modifier.weight(1f)) { vm.verify(k.trim()) }
-                    if (u.key.isNotEmpty()) Btn("Cancel", modifier = Modifier.weight(1f)) { vm.cancelSetup() }
-                }
-                val m = u.setupMsg
-                if (m != null) Note(m, u.setupErr)
-            }
-        }
-    }
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun Main(vm: Vm, u: UI) {
-    Column(Modifier.fillMaxSize()) {
-        Header(vm, u)
-        TabRow(selectedTabIndex = u.tab, containerColor = Color.Transparent, contentColor = Ac) {
-            listOf("Live", "History", "Summary", "Settings").forEachIndexed { i, t ->
-                Tab(
-                    selected = u.tab == i, onClick = { vm.setTab(i) }, text = { Text(t) },
-                    selectedContentColor = Ac, unselectedContentColor = Mu
-                )
+fun Main(vm: Vm, u: UI, reduce: Boolean) {
+    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.weight(1f).widthIn(max = 840.dp).fillMaxWidth()) {
+            Header(vm, u)
+            Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
+                PullToRefreshBox(isRefreshing = u.pulling, onRefresh = { vm.kick(true) }, modifier = Modifier.fillMaxSize()) {
+                    AnimatedContent(
+                        targetState = u.tab,
+                        transitionSpec = {
+                            val dir = if (targetState > initialState) 1 else -1
+                            if (reduce) EnterTransition.None togetherWith ExitTransition.None
+                            else (slideInHorizontally(tween(280)) { dir * it / 5 } + fadeIn(tween(280))) togetherWith
+                                (slideOutHorizontally(tween(200)) { -dir * it / 5 } + fadeOut(tween(150)))
+                        },
+                        label = "tab"
+                    ) { tab ->
+                        when (tab) {
+                            0 -> LiveTab(vm, u)
+                            1 -> HistoryTab(vm, u)
+                            2 -> SummaryTab(vm, u)
+                            else -> SettingsTab(vm, u)
+                        }
+                    }
+                }
+                UpdatedPill(u.snap?.at ?: 0L, u.tct, reduce, Modifier.align(Alignment.BottomCenter))
             }
         }
-        PullToRefreshBox(isRefreshing = u.pulling, onRefresh = { vm.kick(true) }, modifier = Modifier.weight(1f).fillMaxWidth()) {
-            when (u.tab) {
-                0 -> LiveTab(vm, u)
-                1 -> HistoryTab(vm, u)
-                2 -> SummaryTab(vm, u)
-                else -> SettingsTab(vm, u)
-            }
-        }
+        BottomBar(u.tab, reduce) { vm.setTab(it) }
     }
 }
 
@@ -356,16 +334,9 @@ fun ClockText(tct: Boolean) {
 
 @Composable
 fun Header(vm: Vm, u: UI) {
-    val sn = u.snap
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text("Abroad Log", fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() })
-            Text(
-                if (u.refreshing) "Refreshing..." else if (sn != null) "Updated " + clock(sn.at, u.tct) else "Waiting for Torn...",
-                color = Mu, fontSize = 12.sp, style = NUM
-            )
-        }
-        Column(horizontalAlignment = Alignment.End) { ClockText(u.tct) }
+        Text("Abroad Log", fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f).semantics { heading() })
+        ClockText(u.tct)
         Spacer(Modifier.width(12.dp))
         Btn("Refresh", enabled = !u.refreshing) { vm.kick() }
     }
@@ -493,8 +464,10 @@ fun LogItem(r: LogRow, tct: Boolean, items: Map<Int, ItemInfo>, areas: Map<Int, 
             Text("$what$q$price", fontWeight = FontWeight.Medium)
         }
         val where = if (!showPlace) "" else if (r.area > 0) (areas[r.area] ?: "Area ${r.area}") else r.place
-        val tail = (if (r.total > 0) "Total " + money(r.total) else "") + (if (where.isNotEmpty()) "  ·  $where" else "")
-        if (tail.isNotBlank()) Text(tail.trim(), color = Mu, fontSize = 13.sp)
+        if (where.isNotEmpty() || r.total > 0) Row {
+            Text(where, color = Mu, fontSize = 13.sp, modifier = Modifier.weight(1f))
+            if (r.total > 0) Text((if (r.kind == 's') "+" else "") + money(r.total), style = NUM, fontWeight = FontWeight.Bold)
+        }
         if (r.extra.isNotEmpty()) Text(r.extra, color = Mu, fontSize = 13.sp)
     }
 }

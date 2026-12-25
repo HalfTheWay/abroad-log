@@ -264,11 +264,8 @@ class Vm(app: Application) : AndroidViewModel(app) {
             ui.update { it.copy(refreshing = true, pulling = pull) }
             val ok = refresh(false)
             ui.update { it.copy(refreshing = false, pulling = false) }
-            say(
-                if (ok) "Updated just now"
-                else if (ui.value.error != null) "Could not refresh. See the message above."
-                else "Already refreshing"
-            )
+            // A successful update is shown by the "Updated" pill above the menu.
+            if (!ok) say(if (ui.value.error != null) "Could not refresh. See the message above." else "Already refreshing")
         }
     }
 

@@ -7,6 +7,20 @@ import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -34,7 +48,7 @@ import java.time.ZoneOffset
 import kotlin.math.abs
 
 sealed class Block(val key: String) {
-    class Day(val k: String, val label: String, val sum: String) : Block("d$k")
+    class Day(val k: String, val label: String, val lines: List<Pair<String, String>>) : Block("d$k")
     class Flight(val v: Visit, val rows: List<LogRow>) : Block("f${rows.first().id}")
     class One(val r: LogRow) : Block("r${r.id}")
 }
@@ -50,10 +64,10 @@ fun blocks(rows: List<LogRow>, visits: List<Visit>, tct: Boolean): List<Block> {
         val day = dayKey(r.ts, tct)
         if (day != lastDay) {
             val s = summarize(byDay[day] ?: emptyList())
-            val parts = ArrayList<String>()
-            if (s.bTx > 0) parts.add("bought ${s.bq} · ${money(s.spent)}")
-            if (s.sTx > 0) parts.add("sold ${s.sq} · ${money(s.sold)}")
-            out.add(Block.Day(day, dayLabel(r.ts, tct), parts.joinToString("  ·  ")))
+            val parts = ArrayList<Pair<String, String>>()
+            if (s.bTx > 0) parts.add("Bought ${s.bq}" to money(s.spent))
+            if (s.sTx > 0) parts.add("Sold ${s.sq}" to "+" + money(s.sold))
+            out.add(Block.Day(day, dayLabel(r.ts, tct), parts))
             lastDay = day
         }
         val v = tripAt(visits, r.ts)
@@ -109,8 +123,12 @@ fun PanelFooter(content: @Composable RowScope.() -> Unit) {
 fun FilterPanel(vm: Vm, u: UI) {
     var d by remember { mutableStateOf(u.filt) }
     var step by remember { mutableStateOf(0) }
+    var which by remember { mutableStateOf(1) }
+    if (step != 0) which = step
+    val soft by animateDpAsState(if (step != 0) 18.dp else 0.dp, tween(260), label = "calBlur")
     BackHandler { if (step != 0) step = 0 else vm.closeFilter() }
-    Column(Modifier.fillMaxSize().background(Color(0xFF1C2319))) {
+    Box(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().then(if (soft > 0.dp) Modifier.blur(soft) else Modifier).background(Color(0xFF1C2319))) {
         Row(
             Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 8.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -121,7 +139,6 @@ fun FilterPanel(vm: Vm, u: UI) {
             }
             Btn("Close") { vm.closeFilter() }
         }
-        if (step == 0) {
             Column(
                 Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -163,32 +180,46 @@ fun FilterPanel(vm: Vm, u: UI) {
                 Btn("Reset", modifier = Modifier.weight(1f)) { d = Filt() }
                 Btn("Apply", true, modifier = Modifier.weight(1f)) { vm.applyFilter(d) }
             }
-        } else {
-            val which = if (step == 1) "From" else "To"
+    }
+    AnimatedVisibility(visible = step != 0, enter = fadeIn(tween(260)), exit = fadeOut(tween(200))) {
+        key(which) {
             DatePick(
-                "$which which day?", runCatching { LocalDate.parse(if (step == 1) d.from else d.to) }.getOrNull(),
-                onDone = { day -> d = if (step == 1) d.copy(from = day.toString()) else d.copy(to = day.toString()); step = 0 },
+                if (which == 1) "FROM :" else "TO :",
+                runCatching { LocalDate.parse(if (which == 1) d.from else d.to) }.getOrNull(),
+                onDone = { day -> d = if (which == 1) d.copy(from = day.toString()) else d.copy(to = day.toString()); step = 0 },
                 onBack = { step = 0 }
             )
         }
+    }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ColumnScope.DatePick(title: String, initial: LocalDate?, onDone: (LocalDate) -> Unit, onBack: () -> Unit) {
+fun DatePick(word: String, initial: LocalDate?, onDone: (LocalDate) -> Unit, onBack: () -> Unit) {
     val ps = rememberDatePickerState(
         initialSelectedDateMillis = (initial ?: LocalDate.now()).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
     )
-    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp)) {
-        Text(title, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() })
-        DatePicker(state = ps, showModeToggle = false)
-    }
-    PanelFooter {
-        Btn("Back", modifier = Modifier.weight(1f)) { onBack() }
-        Btn("Use this date", true, modifier = Modifier.weight(1f)) {
-            val ms = ps.selectedDateMillis
-            if (ms != null) onDone(Instant.ofEpochMilli(ms).atZone(ZoneOffset.UTC).toLocalDate()) else onBack()
+    Box(
+        Modifier.fillMaxSize().background(Color(0x99000000))
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { },
+        contentAlignment = Alignment.Center
+    ) {
+        Column(Modifier.widthIn(max = 400.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(12.dp)) {
+            Text(word, fontSize = 44.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 8.dp).semantics { heading() })
+            DatePicker(
+                state = ps, showModeToggle = false, title = null,
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)),
+                colors = DatePickerDefaults.colors(containerColor = Color(0xFF222B1F))
+            )
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Btn("Back", modifier = Modifier.weight(1f)) { onBack() }
+                Btn("Use this date", true, modifier = Modifier.weight(1f)) {
+                    val ms = ps.selectedDateMillis
+                    if (ms != null) onDone(Instant.ofEpochMilli(ms).atZone(ZoneOffset.UTC).toLocalDate()) else onBack()
+                }
+            }
         }
     }
 }
@@ -209,7 +240,7 @@ fun HistoryTab(vm: Vm, u: UI) {
         if (u.itemsDenied) item(key = "names") {
             Glass(gap = 8.dp) {
                 Note("Item names cannot be shown because this key does not allow reading item names. Create a new key with the button below (it already includes that permission), then paste it.", true)
-                Btn("Create a key with item names", true, modifier = Modifier.fillMaxWidth()) { vm.changeKey() }
+                Btn("Create a key with item names", true, modifier = Modifier.fillMaxWidth()) { KeyOrigin.y = -1f; vm.changeKey() }
             }
         }
         if (u.histBusy) item(key = "sync") { Text("Updating from Torn...", color = Mu, fontSize = 12.sp) }
@@ -230,9 +261,14 @@ fun HistoryTab(vm: Vm, u: UI) {
         }
         items(shown, key = { it.key }) { b ->
             when (b) {
-                is Block.Day -> Row(Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                    Text(b.label, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                    Text(b.sum, color = Mu, fontSize = 12.sp)
+                is Block.Day -> Column(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 10.dp)) {
+                    Text(b.label, fontWeight = FontWeight.Bold)
+                    b.lines.forEach { (k, v) ->
+                        Row {
+                            Text(k, color = Mu, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                            Text(v, color = Mu, fontSize = 13.sp, style = NUM.copy(fontSize = 13.sp))
+                        }
+                    }
                 }
                 is Block.Flight -> FlightBlock(b, u)
                 is Block.One -> LogItem(b.r, u.tct, u.items, u.areas)
@@ -246,26 +282,33 @@ fun HistoryTab(vm: Vm, u: UI) {
 
 @Composable
 fun FlightBlock(b: Block.Flight, u: UI) {
-    var open by remember { mutableStateOf(false) }
+    var open by rememberSaveable { mutableStateOf(false) }
+    val turn by animateFloatAsState(if (open) 90f else 0f, tween(300), label = "chevron")
     val name = u.areas[b.v.dest] ?: b.rows.map { it.place }.firstOrNull { it.isNotEmpty() } ?: "Area ${b.v.dest}"
     val s = summarize(b.rows)
-    val preview = b.rows.flatMap { r -> r.items.map { x -> (if (r.kind == 's') "sold " else "") + (u.items[x.id]?.name ?: "Item #${x.id}") + " x${x.qty}" } }
-        .take(3).joinToString(", ")
+    fun names(kind: Char): String = b.rows.filter { it.kind == kind }.flatMap { it.items }.groupBy { it.id }
+        .entries.joinToString(", ") { (id, list) -> (u.items[id]?.name ?: "Item #$id") + " x${list.sumOf { it.qty }}" }
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(Color(0x47000000))) {
-        Row(
-            Modifier.fillMaxWidth().clickable { open = !open }.heightIn(min = 48.dp).padding(10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text((if (open) "▾ " else "▸ ") + name + " trip", fontWeight = FontWeight.Bold)
-                Text("${b.rows.size} transactions · $preview", color = Mu, fontSize = 13.sp)
+        Column(Modifier.fillMaxWidth().clickable { open = !open }.heightIn(min = 48.dp).padding(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("▸", modifier = Modifier.padding(end = 8.dp).rotate(turn))
+                Text("$name trip", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Text("${b.rows.size} transactions", color = Mu, fontSize = 13.sp)
             }
-            Column(horizontalAlignment = Alignment.End) {
-                if (s.bTx > 0) Text(money(s.spent), fontWeight = FontWeight.Bold)
-                if (s.sTx > 0) Text("+" + money(s.sold), color = Ac, fontSize = 13.sp)
+            if (s.bTx > 0) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(names('b'), color = Mu, fontSize = 13.sp, modifier = Modifier.weight(1f).alignByBaseline())
+                Text(money(s.spent), fontWeight = FontWeight.Bold, style = NUM, modifier = Modifier.alignByBaseline())
+            }
+            if (s.sTx > 0) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Sold " + names('s'), color = Mu, fontSize = 13.sp, modifier = Modifier.weight(1f).alignByBaseline())
+                Text("+" + money(s.sold), color = Ac, fontWeight = FontWeight.Bold, style = NUM, modifier = Modifier.alignByBaseline())
             }
         }
-        if (open) {
+        AnimatedVisibility(
+            visible = open,
+            enter = expandVertically(tween(350), expandFrom = Alignment.Top) + fadeIn(tween(450)),
+            exit = shrinkVertically(tween(280), shrinkTowards = Alignment.Top) + fadeOut(tween(200))
+        ) {
             Column(Modifier.padding(start = 10.dp, end = 10.dp, bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 b.rows.forEach { LogItem(it, u.tct, u.items, u.areas, false) }
             }
@@ -311,23 +354,37 @@ fun SummaryTab(vm: Vm, u: UI) {
 fun ItemSumRow(a: ItemSum, items: Map<Int, ItemInfo>) {
     val info = items[a.id]
     val name = if (a.id > 0) (info?.name ?: "Item #${a.id}") else "Unknown item"
-    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-        Row {
-            Text(name, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            if (a.bn > 0) Text(money(a.bt)) else Text("+" + money(a.st), color = Ac)
-        }
+    Column(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+        Spacer(Modifier.fillMaxWidth().height(1.dp).background(Edge))
+        Spacer(Modifier.height(8.dp))
+        SumLine(name, if (a.bn > 0) money(a.bt) else "+" + money(a.st), true, if (a.bn > 0) Tx else Ac)
         if (a.bn > 0) {
             val avg = if (a.bq > 0) a.bt / a.bq else 0L
             val mk = info?.market ?: 0L
-            val diff: Long? = if (mk > 0 && avg > 0) mk - avg else null
-            val market = if (mk > 0) " · market " + money(mk) else ""
-            val d = if (diff != null) " (" + (if (diff >= 0) "+" else "-") + money(abs(diff)) + " each)" else ""
-            Text("${a.bq} pcs · avg ${money(avg)} · bought ${a.bn}x$market$d", color = Mu, fontSize = 12.sp)
+            Text("${a.bq} pcs · avg ${money(avg)} · bought ${a.bn}x", color = Mu, fontSize = 12.sp)
+            if (mk > 0) {
+                val diff = mk - avg
+                val d = if (avg > 0) (if (diff >= 0) "+" else "-") + money(abs(diff)) + " each" else ""
+                SumLine("Market " + money(mk), d, false, if (diff >= 0) Ac else Er)
+            }
         }
         if (a.sn > 0) {
             val avgS = if (a.sq > 0) a.st / a.sq else 0L
-            Text("Sold ${a.sq} pcs · avg ${money(avgS)} · ${a.sn}x · total ${money(a.st)}", color = Mu, fontSize = 12.sp)
+            SumLine("Sold ${a.sq} pcs · avg ${money(avgS)} · ${a.sn}x", if (a.bn > 0) "+" + money(a.st) else "", false, Ac)
         }
+    }
+}
+
+/** Label on the left, amount on one shared right edge. */
+@Composable
+fun SumLine(left: String, right: String, head: Boolean, rightColor: Color) {
+    val size = if (head) 14.sp else 12.sp
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(
+            left, color = if (head) Tx else Mu, fontSize = size, fontWeight = if (head) FontWeight.Bold else FontWeight.Normal,
+            modifier = Modifier.weight(1f).alignByBaseline()
+        )
+        Text(right, color = rightColor, style = NUM.copy(fontSize = size), modifier = Modifier.alignByBaseline())
     }
 }
 
@@ -408,7 +465,7 @@ fun SettingsTab(vm: Vm, u: UI) {
             Text("When should I alert you?", color = Mu)
             AlertPicker(vm, u)
             ToggleRow("Countdown while flying", "Shows a live countdown in your notifications until you land.", u.live) { vm.toggleLive() }
-            ToggleRow("Alarm sound", "Uses a louder alarm sound for the alert.", u.alarm) { vm.toggleAlarm() }
+            ToggleRow("Alarm sound", "A longer, louder landing tone on the alarm volume.", u.alarm) { vm.toggleAlarm() }
             ToggleRow(
                 "Check while the app is closed",
                 "Looks for new flights about every 15 minutes (the Android minimum). A flight shorter than that can be missed, so open the app after takeoff to be sure.",
@@ -431,9 +488,12 @@ fun SettingsTab(vm: Vm, u: UI) {
         }
         Glass(gap = 8.dp) {
             H2("API key")
-            Text("The key is saved on this phone, encrypted, and is only sent to api.torn.com. It needs these permissions: user (basic, travel, profile, log) and torn (items, for item names).", color = Mu)
             if (u.itemsDenied) Note("This key cannot read item names, so items show as numbers. Use Change key and create a new one.", true)
-            Btn("Change key", modifier = Modifier.fillMaxWidth()) { vm.changeKey() }
+            var keyY by remember { mutableStateOf(-1f) }
+            Btn("Change key", modifier = Modifier.fillMaxWidth().onGloballyPositioned { keyY = it.boundsInRoot().center.y }) {
+                KeyOrigin.y = keyY
+                vm.changeKey()
+            }
         }
         Glass(gap = 4.dp) {
             H2("Countries")
@@ -441,7 +501,7 @@ fun SettingsTab(vm: Vm, u: UI) {
             if (u.areas.isEmpty()) Text("None learned yet.", color = Mu)
             u.areas.entries.sortedBy { it.key }.forEach { KV("Area ${it.key}", it.value) }
         }
-        Text("Abroad Log 2.6", color = Mu, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+        Text("Abroad Log 2.7", color = Mu, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
     }
     if (confirm) {
         AlertDialog(
