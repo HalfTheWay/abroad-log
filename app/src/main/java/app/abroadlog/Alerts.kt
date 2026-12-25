@@ -8,6 +8,7 @@ import android.content.Intent
 import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.os.Build
+import android.text.format.DateFormat
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -33,7 +34,8 @@ object Alerts {
     const val CH_LIVE = "flight_live"
     private const val LIVE_ID = 2000
     val IV = listOf(30, 15, 10, 5, 2, 1, 0)
-    private val HM = DateTimeFormatter.ofPattern("HH:mm")
+    private val HM24 = DateTimeFormatter.ofPattern("HH:mm", java.util.Locale.US)
+    private val HM12 = DateTimeFormatter.ofPattern("h:mm a", java.util.Locale.US)
 
     private fun prefs(c: Context) = c.getSharedPreferences("alerts", Context.MODE_PRIVATE)
     fun enabled(c: Context) = NotificationManagerCompat.from(c).areNotificationsEnabled()
@@ -62,10 +64,11 @@ object Alerts {
 
     private fun title(d: String, m: Int) = if (m > 0) "$d in $m min" else "Landed: $d"
 
-    private fun body(t: Trip, plane: String): String {
-        val u = Instant.ofEpochSecond(t.arr).atZone(ZoneOffset.UTC).format(HM)
-        val l = Instant.ofEpochSecond(t.arr).atZone(ZoneId.systemDefault()).format(HM)
-        return "Arrival $u TCT / $l local, $plane"
+    private fun body(c: Context, t: Trip, plane: String): String {
+        val is24 = DateFormat.is24HourFormat(c)
+        val u = Instant.ofEpochSecond(t.arr).atZone(ZoneOffset.UTC).format(HM24)
+        val l = Instant.ofEpochSecond(t.arr).atZone(ZoneId.systemDefault()).format(if (is24) HM24 else HM12)
+        return "Arrival $u TCT / $l" + (if (is24) " local" else "") + ", $plane"
     }
 
     private fun set(c: Context, id: Int, at: Long, title: String, body: String, ch: String) {
@@ -126,7 +129,7 @@ object Alerts {
         if (trip != null && on) {
             channel(c)
             val now = System.currentTimeMillis()
-            val text = body(trip, plane)
+            val text = body(c, trip, plane)
             for (m in mins) {
                 val at = trip.arrMs - m * 60_000L
                 if (at > now + 3000) {

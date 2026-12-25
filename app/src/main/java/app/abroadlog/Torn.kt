@@ -62,17 +62,29 @@ fun filtText(f: Filt, items: Map<Int, ItemInfo>): String {
     return "$p  ·  $k  ·  $i"
 }
 
-private val FULL = DateTimeFormatter.ofPattern("dd MMM HH:mm", Locale.UK)
-private val CLOCK = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.UK)
-private val DAYF = DateTimeFormatter.ofPattern("EEE, dd MMM yyyy", Locale.UK)
+/** Follows the phone's 12 or 24 hour setting (set from MainActivity). TCT is always 24 hours, as on Torn itself. */
+object TimeFmt { @Volatile var h12: Boolean = false }
+
+private val FULL24 = DateTimeFormatter.ofPattern("dd MMM HH:mm", Locale.US)
+private val FULL12 = DateTimeFormatter.ofPattern("dd MMM h:mm a", Locale.US)
+private val CLOCK24 = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.US)
+private val CLOCK12 = DateTimeFormatter.ofPattern("h:mm:ss a", Locale.US)
+private val DAYF = DateTimeFormatter.ofPattern("EEE, dd MMM yyyy", Locale.US)
 
 private fun zone(tct: Boolean): ZoneId = if (tct) ZoneOffset.UTC else ZoneId.systemDefault()
 
-fun fmt(ts: Long, tct: Boolean): String =
-    Instant.ofEpochSecond(ts).atZone(zone(tct)).format(FULL) + (if (tct) " TCT" else "")
+fun fmt(ts: Long, tct: Boolean): String {
+    val f = if (!tct && TimeFmt.h12) FULL12 else FULL24
+    return Instant.ofEpochSecond(ts).atZone(zone(tct)).format(f) + (if (tct) " TCT" else "")
+}
 
-fun clock(ms: Long, tct: Boolean): String =
-    Instant.ofEpochMilli(ms).atZone(zone(tct)).format(CLOCK) + (if (tct) " TCT" else " local")
+/** 24 hours: "13:36:53 local". 12 hours: "1:36:53 PM" (AM/PM already says it is local time, so the word is dropped). */
+fun clock(ms: Long, tct: Boolean): String {
+    val at = Instant.ofEpochMilli(ms).atZone(zone(tct))
+    return if (tct) at.format(CLOCK24) + " TCT"
+    else if (TimeFmt.h12) at.format(CLOCK12)
+    else at.format(CLOCK24) + " local"
+}
 
 fun dayKey(ts: Long, tct: Boolean): String = Instant.ofEpochSecond(ts).atZone(zone(tct)).toLocalDate().toString()
 fun dayLabel(ts: Long, tct: Boolean): String = Instant.ofEpochSecond(ts).atZone(zone(tct)).format(DAYF)

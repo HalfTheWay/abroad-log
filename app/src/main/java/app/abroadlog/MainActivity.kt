@@ -2,6 +2,7 @@ package app.abroadlog
 
 import android.graphics.Color
 import android.os.Bundle
+import android.text.format.DateFormat
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -16,8 +17,22 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     private val vm: Vm by viewModels()
 
+    /** Reads the phone's 12/24 hour setting. Returns true when it changed since the last read. */
+    private fun syncClock(): Boolean {
+        val h12 = !DateFormat.is24HourFormat(this)
+        val changed = TimeFmt.h12 != h12
+        TimeFmt.h12 = h12
+        return changed
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (syncClock()) recreate()   // the setting was changed while the app was in the background
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        syncClock()
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
