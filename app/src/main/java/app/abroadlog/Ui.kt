@@ -90,14 +90,18 @@ fun AbroadTheme(content: @Composable () -> Unit) {
     MaterialTheme(
         colorScheme = darkColorScheme(
             primary = Ac, onPrimary = Color(0xFF10200A), background = Bg, onBackground = Tx,
-            surface = Bg, onSurface = Tx, onSurfaceVariant = Mu, error = Er, outline = Mu, outlineVariant = Edge
+            surface = Bg, onSurface = Tx, onSurfaceVariant = Mu,
+            secondaryContainer = Color(0xFF34501F), onSecondaryContainer = Color(0xFFE4F6CF), error = Er, outline = Mu, outlineVariant = Edge
         ),
         content = content
     )
 }
 
 /** Remembers the last text shown, so a message can finish its fade-out after the state has already cleared. */
-private class Keep(var msg: String = "", var busy: String = "", var detail: String? = null, var hide: Boolean = false)
+private class Keep(
+    var msg: String = "", var busy: String = "", var detail: String? = null, var hide: Boolean = false,
+    var pick: PickRequest? = null
+)
 
 @Composable
 fun Root(vm: Vm) {
@@ -115,7 +119,8 @@ fun Root(vm: Vm) {
         if (!working) show = false else { delay(250); show = true }
     }
     val keyed = u.key.isNotEmpty()
-    val dim = show || (u.setup && keyed)
+    val pick = PickMenu.now
+    val dim = show || (u.setup && keyed) || pick != null
     val blurR by animateDpAsState(if (dim) 16.dp else 0.dp, tween(250), label = "blur")
     val keep = remember { Keep() }
     val m = u.msg
@@ -139,7 +144,7 @@ fun Root(vm: Vm) {
             ) {
                 if (keyed) Main(vm, u, reduce)
                 AnimatedVisibility(visible = u.showFilter && !u.setup, enter = enterUp, exit = exitDown) {
-                    Box(Modifier.widthIn(max = 840.dp).fillMaxSize().navigationBarsPadding()) { FilterPanel(vm, u) }
+                    Box(Modifier.widthIn(max = 840.dp).fillMaxSize().navigationBarsPadding().padding(bottom = windowHandle())) { FilterPanel(vm, u) }
                 }
             }
         }
@@ -149,6 +154,14 @@ fun Root(vm: Vm) {
             exit = if (reduce) ExitTransition.None else fadeOut(tween(250))
         ) {
             KeyOverlay(vm, u, reduce)
+        }
+        if (pick != null) keep.pick = pick
+        AnimatedVisibility(
+            visible = pick != null,
+            enter = if (reduce) EnterTransition.None else fadeIn(tween(250)),
+            exit = if (reduce) ExitTransition.None else fadeOut(tween(250))
+        ) {
+            keep.pick?.let { PickOverlay(it, reduce) }
         }
         AnimatedVisibility(
             visible = show && u.busy != null,
@@ -253,7 +266,7 @@ fun Glass(modifier: Modifier = Modifier, gap: Dp = 0.dp, content: @Composable Co
 
 @Composable
 fun H2(t: String) {
-    Text(t, color = Mu, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 4.dp).semantics { heading() })
+    Text(t, color = Tx, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 4.dp).semantics { heading() })
 }
 
 @Composable
@@ -266,9 +279,13 @@ fun KV(k: String, v: String) {
 }
 
 @Composable
-fun Note(t: String, err: Boolean = false) {
+fun Note(t: String, err: Boolean = false, center: Boolean = false) {
     Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(Color(0x4D000000)).padding(12.dp)) {
-        Text(t, color = if (err) Er else Mu)
+        Text(
+            t, color = if (err) Er else Mu,
+            textAlign = if (center) TextAlign.Center else TextAlign.Start,
+            modifier = if (center) Modifier.fillMaxWidth() else Modifier
+        )
     }
 }
 
@@ -309,8 +326,10 @@ fun ToggleRow(title: String, desc: String, on: Boolean, onChange: (Boolean) -> U
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun Main(vm: Vm, u: UI, reduce: Boolean) {
-    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Column(Modifier.weight(1f).widthIn(max = 840.dp).fillMaxWidth()) {
+    val handle = windowHandle()
+    val barHeight = 64.dp + handle + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.align(Alignment.TopCenter).widthIn(max = 840.dp).fillMaxSize().padding(bottom = barHeight - BarCurve)) {
             Header(vm, u)
             Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
                 PullToRefreshBox(isRefreshing = u.pulling, onRefresh = { vm.kick(true) }, modifier = Modifier.fillMaxSize()) {
@@ -332,10 +351,10 @@ fun Main(vm: Vm, u: UI, reduce: Boolean) {
                         }
                     }
                 }
-                UpdatedPill(u.snap?.at ?: 0L, u.tct, reduce, Modifier.align(Alignment.BottomCenter))
+                UpdatedPill(u.snap?.at ?: 0L, u.tct, reduce, Modifier.align(Alignment.BottomCenter).padding(bottom = BarCurve))
             }
         }
-        BottomBar(u.tab, reduce) { vm.setTab(it) }
+        BottomBar(u.tab, reduce, handle, Modifier.align(Alignment.BottomCenter)) { vm.setTab(it) }
     }
 }
 
@@ -363,7 +382,7 @@ fun LiveTab(vm: Vm, u: UI) {
         val er = u.error
         val scroll = rememberScrollState()
         Column(
-            Modifier.fillMaxWidth().topShade(scroll).verticalScroll(scroll).padding(horizontal = 16.dp, vertical = 12.dp),
+            Modifier.fillMaxWidth().topShade(scroll).verticalScroll(scroll).padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp + BarCurve),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             if (er != null) Glass {

@@ -236,7 +236,7 @@ fun HistoryTab(vm: Vm, u: UI) {
     LazyColumn(
         Modifier.fillMaxSize().topShade(list),
         state = list,
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp + BarCurve),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         item(key = "filter") { FilterLine(vm, u) }
@@ -326,7 +326,7 @@ fun SummaryTab(vm: Vm, u: UI) {
     val scroll = rememberScrollState()
     val s = u.view.sum
     Column(
-        Modifier.fillMaxSize().topShade(scroll).verticalScroll(scroll).padding(horizontal = 16.dp, vertical = 12.dp),
+        Modifier.fillMaxSize().topShade(scroll).verticalScroll(scroll).padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp + BarCurve),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         FilterLine(vm, u)
@@ -397,7 +397,6 @@ fun SumLine(left: String, right: String, head: Boolean, rightColor: Color) {
 /** One box, one choice: when to be alerted before landing. */
 @Composable
 fun AlertPicker(vm: Vm, u: UI) {
-    var open by remember { mutableStateOf(false) }
     val opts = listOf(
         -1 to "No alert", 0 to "When I land", 1 to "1 minute before landing", 2 to "2 minutes before landing",
         5 to "5 minutes before landing", 10 to "10 minutes before landing", 15 to "15 minutes before landing",
@@ -405,46 +404,14 @@ fun AlertPicker(vm: Vm, u: UI) {
     )
     val cur = u.mins.maxOrNull() ?: -1
     val label = opts.firstOrNull { it.first == cur }?.second ?: (if (cur < 0) "No alert" else "$cur minutes before landing")
-    Box(Modifier.fillMaxWidth()) {
-        OutlinedButton(
-            onClick = { open = true }, shape = RoundedCornerShape(6.dp),
-            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
-        ) {
-            Text(label, Modifier.weight(1f))
-            Text("▾")
-        }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            opts.forEach { (v, l) ->
-                DropdownMenuItem(
-                    text = { Text((if (v == cur) "✓  " else "     ") + l) },
-                    onClick = { vm.setAlertMin(v); open = false }
-                )
-            }
-        }
-    }
+    PickBox(label, opts.map { it.second }, opts.indexOfFirst { it.first == cur }) { vm.setAlertMin(opts[it].first) }
 }
 
 /** Picking a tone also plays it. */
 @Composable
 fun TonePicker(vm: Vm, u: UI) {
-    var open by remember { mutableStateOf(false) }
-    Box(Modifier.fillMaxWidth()) {
-        OutlinedButton(
-            onClick = { open = true }, shape = RoundedCornerShape(6.dp),
-            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
-        ) {
-            Text(Alerts.TONES.firstOrNull { it.first == u.tone }?.second ?: "Station bell", Modifier.weight(1f))
-            Text("▾")
-        }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            Alerts.TONES.forEach { (v, l) ->
-                DropdownMenuItem(
-                    text = { Text((if (v == u.tone) "✓  " else "     ") + l) },
-                    onClick = { vm.setTone(v); open = false }
-                )
-            }
-        }
-    }
+    val i = Alerts.TONES.indexOfFirst { it.first == u.tone }.coerceAtLeast(0)
+    PickBox(Alerts.TONES[i].second, Alerts.TONES.map { it.second }, i) { vm.setTone(Alerts.TONES[it].first) }
 }
 
 @Composable
@@ -465,12 +432,12 @@ fun SettingsTab(vm: Vm, u: UI) {
     val imp = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) vm.importJson(uri) }
     var confirm by remember { mutableStateOf(false) }
     Column(
-        Modifier.fillMaxSize().topShade(scroll).verticalScroll(scroll).padding(horizontal = 16.dp, vertical = 12.dp),
+        Modifier.fillMaxSize().topShade(scroll).verticalScroll(scroll).padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp + BarCurve),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Glass(gap = 10.dp) {
             H2("Display")
-            Text("Time zone", color = Mu)
+            Text("Time zone", color = Mu, fontSize = 13.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(
                     selected = !u.tct, onClick = { vm.setTct(false) }, modifier = Modifier.weight(1f),
@@ -485,12 +452,15 @@ fun SettingsTab(vm: Vm, u: UI) {
         }
         Glass(gap = 10.dp) {
             H2("Arrival alerts")
-            if (u.notif) Note("Notifications are on. " + (if (u.sched > 0) "${u.sched} alert" + (if (u.sched > 1) "s are" else " is") + " set for this flight." else "Alerts are set automatically when you take off."))
+            if (u.notif) Note(
+                "Notifications are on." + (if (u.sched > 0) "\n${u.sched} alert" + (if (u.sched > 1) "s are" else " is") + " set for this flight." else ""),
+                center = true
+            )
             else {
                 Note("Notifications are off, so no alert can reach you.", true)
                 Btn("Allow notifications", true, modifier = Modifier.fillMaxWidth()) { ask() }
             }
-            Text("When should I alert you?", color = Mu)
+            Text("When should I alert you?", color = Mu, fontSize = 13.sp)
             AlertPicker(vm, u)
             ToggleRow("Countdown while flying", "Live countdown until you land. It also keeps the app awake so alerts ring on time, so leave it on.", u.live) { vm.toggleLive() }
             ToggleRow("Alarm sound", "A longer landing tone on the alarm volume.", u.alarm) { vm.toggleAlarm() }
@@ -532,7 +502,7 @@ fun SettingsTab(vm: Vm, u: UI) {
             if (u.areas.isEmpty()) Text("None learned yet.", color = Mu)
             u.areas.entries.sortedBy { it.key }.forEach { KV("Area ${it.key}", it.value) }
         }
-        Text("Abroad Log 2.8", color = Mu, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+        Text("Abroad Log 2.9", color = Mu, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
     }
     if (confirm) {
         AlertDialog(

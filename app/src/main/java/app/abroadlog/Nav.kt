@@ -1,5 +1,6 @@
 package app.abroadlog
 
+import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
@@ -36,12 +37,16 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Size
@@ -56,10 +61,10 @@ private val NAV = listOf(
 
 /** Matte black menu. The green marker slides to the chosen item, so the move shows where you went. */
 @Composable
-fun BottomBar(tab: Int, reduce: Boolean, onTab: (Int) -> Unit) {
-    val shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
+fun BottomBar(tab: Int, reduce: Boolean, handle: Dp, modifier: Modifier, onTab: (Int) -> Unit) {
+    val shape = RoundedCornerShape(topStart = BarCurve, topEnd = BarCurve)
     Column(
-        Modifier.fillMaxWidth().clip(shape).background(Color(0xFF0B0B0B)).border(1.dp, Edge, shape),
+        modifier.fillMaxWidth().clip(shape).background(Matte).padding(bottom = handle),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         BoxWithConstraints(Modifier.widthIn(max = 840.dp).fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars)) {
@@ -132,6 +137,111 @@ fun Modifier.topShade(s: ScrollableState): Modifier {
             Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.6f * a), Color.Transparent), endY = h),
             size = Size(size.width, h)
         )
+    }
+}
+
+val BarCurve = 22.dp
+private val Matte = Color(0xFF0B0B0B)
+
+/** In a floating window the system draws its handle over the bottom edge. This is the room to leave for it. */
+@Composable
+fun windowHandle(): Dp {
+    val activity = LocalContext.current as? Activity
+    val config = LocalConfiguration.current
+    return remember(config) { if (activity?.isInMultiWindowMode == true) 18.dp else 0.dp }
+}
+
+/** A choice list waiting to be shown. [y] is where the tapped box sits on screen. */
+class PickRequest(val options: List<String>, val selected: Int, val y: Float, val onPick: (Int) -> Unit)
+
+object PickMenu { var now by mutableStateOf<PickRequest?>(null) }
+
+/** A box that shows the current choice in the middle and opens the list. */
+@Composable
+fun PickBox(label: String, options: List<String>, selected: Int, onPick: (Int) -> Unit) {
+    var y by remember { mutableStateOf(-1f) }
+    OutlinedButton(
+        onClick = { PickMenu.now = PickRequest(options, selected, y, onPick) },
+        shape = RoundedCornerShape(6.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).onGloballyPositioned { y = it.boundsInRoot().center.y }
+    ) { Text(label, Modifier.fillMaxWidth(), textAlign = TextAlign.Center, fontSize = 16.sp) }
+}
+
+/** Same motion as the key box: the black box grows out of the tapped spot, then the choices slide out of it. */
+@Composable
+fun PickOverlay(req: PickRequest, reduce: Boolean) {
+    val box = remember(req) { Animatable(0f) }
+    val rest = remember(req) { Animatable(0f) }
+    var midY by remember { mutableStateOf(0f) }
+    LaunchedEffect(req) {
+        if (reduce) {
+            box.snapTo(1f); rest.snapTo(1f)
+        } else {
+            launch { box.animateTo(1f, tween(450, easing = FastOutSlowInEasing)) }
+            delay(330)
+            rest.animateTo(1f, tween(360, easing = FastOutSlowInEasing))
+        }
+    }
+    BackHandler { PickMenu.now = null }
+    Box(
+        Modifier.fillMaxSize().background(Color(0xB8000000))
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { PickMenu.now = null }
+            .safeDrawingPadding(),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            Modifier.widthIn(max = 440.dp).fillMaxWidth().verticalScroll(rememberScrollState())
+                .padding(horizontal = 32.dp, vertical = 24.dp)
+        ) {
+            Box(Modifier.fillMaxWidth().onGloballyPositioned { midY = it.boundsInRoot().center.y }) {
+                Box(
+                    Modifier.fillMaxWidth().graphicsLayer {
+                        translationY = if (req.y >= 0f && midY > 0f) (req.y - midY) * (1f - box.value) else 0f
+                        val s = 0.94f + 0.06f * box.value
+                        scaleX = s
+                    }
+                ) {
+                    val shape = RoundedCornerShape(16.dp)
+                    Box(
+                        Modifier.matchParentSize().graphicsLayer {
+                            val start = if (size.height > 0f) (52.dp.toPx() / size.height).coerceAtMost(1f) else 1f
+                            scaleY = start + (1f - start) * box.value
+                        }.clip(shape).background(Matte).border(1.dp, Edge, shape)
+                    )
+                    Text(
+                        req.options.getOrElse(req.selected) { "" }, color = Ac, fontSize = 16.sp,
+                        modifier = Modifier.align(Alignment.Center).graphicsLayer { alpha = 1f - box.value }
+                    )
+                    Column(Modifier.fillMaxWidth().padding(8.dp)) {
+                        val mid = (req.options.size - 1) / 2f
+                        req.options.forEachIndexed { i, l ->
+                            val on = i == req.selected
+                            Box(
+                                Modifier.fillMaxWidth().height(48.dp)
+                                    .graphicsLayer {
+                                        translationY = (mid - i) * 24.dp.toPx() * (1f - rest.value)
+                                        alpha = rest.value
+                                        scaleX = 0.86f + 0.14f * rest.value
+                                    }
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (on) Ac.copy(alpha = 0.18f) else Color.Transparent)
+                                    .selectable(
+                                        selected = on, interactionSource = remember { MutableInteractionSource() },
+                                        indication = null, role = Role.RadioButton,
+                                        onClick = { PickMenu.now = null; req.onPick(i) }
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    l, color = if (on) Ac else Tx, fontSize = 16.sp,
+                                    fontWeight = if (on) FontWeight.Bold else FontWeight.Normal
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
