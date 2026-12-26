@@ -25,6 +25,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -231,8 +232,10 @@ fun HistoryTab(vm: Vm, u: UI) {
     var limit by remember(u.filt) { mutableStateOf(60) }
     val all = u.view.blocks
     val shown = all.take(limit)
+    val list = rememberLazyListState()
     LazyColumn(
-        Modifier.fillMaxSize(),
+        Modifier.fillMaxSize().topShade(list),
+        state = list,
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -320,9 +323,10 @@ fun FlightBlock(b: Block.Flight, u: UI) {
 
 @Composable
 fun SummaryTab(vm: Vm, u: UI) {
+    val scroll = rememberScrollState()
     val s = u.view.sum
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
+        Modifier.fillMaxSize().topShade(scroll).verticalScroll(scroll).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         FilterLine(vm, u)
@@ -420,8 +424,32 @@ fun AlertPicker(vm: Vm, u: UI) {
     }
 }
 
+/** Picking a tone also plays it. */
+@Composable
+fun TonePicker(vm: Vm, u: UI) {
+    var open by remember { mutableStateOf(false) }
+    Box(Modifier.fillMaxWidth()) {
+        OutlinedButton(
+            onClick = { open = true }, shape = RoundedCornerShape(6.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
+        ) {
+            Text(Alerts.TONES.firstOrNull { it.first == u.tone }?.second ?: "Station bell", Modifier.weight(1f))
+            Text("▾")
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            Alerts.TONES.forEach { (v, l) ->
+                DropdownMenuItem(
+                    text = { Text((if (v == u.tone) "✓  " else "     ") + l) },
+                    onClick = { vm.setTone(v); open = false }
+                )
+            }
+        }
+    }
+}
+
 @Composable
 fun SettingsTab(vm: Vm, u: UI) {
+    val scroll = rememberScrollState()
     val ctx = LocalContext.current
     val perm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         vm.onNotif(ok)
@@ -437,7 +465,7 @@ fun SettingsTab(vm: Vm, u: UI) {
     val imp = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) vm.importJson(uri) }
     var confirm by remember { mutableStateOf(false) }
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
+        Modifier.fillMaxSize().topShade(scroll).verticalScroll(scroll).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Glass(gap = 10.dp) {
@@ -464,13 +492,16 @@ fun SettingsTab(vm: Vm, u: UI) {
             }
             Text("When should I alert you?", color = Mu)
             AlertPicker(vm, u)
-            ToggleRow("Countdown while flying", "Shows a live countdown in your notifications until you land.", u.live) { vm.toggleLive() }
-            ToggleRow("Alarm sound", "A longer, louder landing tone on the alarm volume.", u.alarm) { vm.toggleAlarm() }
+            ToggleRow("Countdown while flying", "Live countdown until you land. It also keeps the app awake so alerts ring on time, so leave it on.", u.live) { vm.toggleLive() }
+            ToggleRow("Alarm sound", "A longer landing tone on the alarm volume.", u.alarm) { vm.toggleAlarm() }
+            if (u.alarm) TonePicker(vm, u)
             ToggleRow(
                 "Check while the app is closed",
                 "Looks for new flights about every 15 minutes (the Android minimum). A flight shorter than that can be missed, so open the app after takeoff to be sure.",
                 u.bg
             ) { vm.toggleBg() }
+            Btn("Allow Autostart (needed on Xiaomi)", modifier = Modifier.fillMaxWidth()) { openAutostart(ctx) }
+            Btn("Change alert sound", modifier = Modifier.fillMaxWidth()) { openSoundSettings(ctx) }
             Btn("Send a test alert", modifier = Modifier.fillMaxWidth()) { vm.test() }
         }
         Glass(gap = 8.dp) {
@@ -501,7 +532,7 @@ fun SettingsTab(vm: Vm, u: UI) {
             if (u.areas.isEmpty()) Text("None learned yet.", color = Mu)
             u.areas.entries.sortedBy { it.key }.forEach { KV("Area ${it.key}", it.value) }
         }
-        Text("Abroad Log 2.7", color = Mu, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+        Text("Abroad Log 2.8", color = Mu, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
     }
     if (confirm) {
         AlertDialog(

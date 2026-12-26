@@ -41,6 +41,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+import androidx.compose.foundation.gestures.ScrollableState
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -52,8 +57,11 @@ private val NAV = listOf(
 /** Matte black menu. The green marker slides to the chosen item, so the move shows where you went. */
 @Composable
 fun BottomBar(tab: Int, reduce: Boolean, onTab: (Int) -> Unit) {
-    Column(Modifier.fillMaxWidth().background(Color(0xFF0B0B0B)), horizontalAlignment = Alignment.CenterHorizontally) {
-        Spacer(Modifier.fillMaxWidth().height(1.dp).background(Edge))
+    val shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
+    Column(
+        Modifier.fillMaxWidth().clip(shape).background(Color(0xFF0B0B0B)).border(1.dp, Edge, shape),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
         BoxWithConstraints(Modifier.widthIn(max = 840.dp).fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars)) {
             val w = maxWidth / NAV.size
             val x by animateDpAsState(
@@ -68,7 +76,12 @@ fun BottomBar(tab: Int, reduce: Boolean, onTab: (Int) -> Unit) {
                     val col = if (on) Ac else Mu
                     val s by animateFloatAsState(if (on) 1.12f else 1f, label = "icon")
                     Column(
-                        Modifier.weight(1f).height(64.dp).selectable(selected = on, role = Role.Tab, onClick = { onTab(i) })
+                        Modifier.weight(1f).height(64.dp)
+                            // No ripple: the sliding marker is the feedback.
+                            .selectable(
+                                selected = on, interactionSource = remember { MutableInteractionSource() },
+                                indication = null, role = Role.Tab, onClick = { onTab(i) }
+                            )
                             .padding(top = 8.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
@@ -108,6 +121,20 @@ fun UpdatedPill(at: Long, tct: Boolean, reduce: Boolean, modifier: Modifier = Mo
     }
 }
 
+/** A soft shadow under the top bar, shown only once something has scrolled beneath it. */
+@Composable
+fun Modifier.topShade(s: ScrollableState): Modifier {
+    val a by animateFloatAsState(if (s.canScrollBackward) 1f else 0f, tween(200), label = "shade")
+    return this.drawWithContent {
+        drawContent()
+        val h = 28.dp.toPx()
+        if (a > 0f) drawRect(
+            Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.6f * a), Color.Transparent), endY = h),
+            size = Size(size.width, h)
+        )
+    }
+}
+
 /** Where the "Change key" button sits, so the key box can grow out of it. -1 = no origin. */
 object KeyOrigin { var y = -1f }
 
@@ -126,7 +153,7 @@ fun KeyOverlay(vm: Vm, u: UI, reduce: Boolean) {
             box.snapTo(1f); rest.snapTo(1f)
         } else {
             launch { box.animateTo(1f, tween(450, easing = FastOutSlowInEasing)) }
-            delay(200)
+            delay(330)
             rest.animateTo(1f, tween(360, easing = FastOutSlowInEasing))
         }
     }
@@ -143,13 +170,17 @@ fun KeyOverlay(vm: Vm, u: UI, reduce: Boolean) {
         ) {
             Btn(
                 "Open the Torn key page", true,
-                modifier = Modifier.fillMaxWidth().graphicsLayer { translationY = -(1f - rest.value) * 160.dp.toPx(); alpha = rest.value }
+                // Both button groups start behind the key box and slide out of it.
+                modifier = Modifier.fillMaxWidth().graphicsLayer {
+                    translationY = (1f - rest.value) * 62.dp.toPx(); alpha = rest.value
+                    scaleX = 0.86f + 0.14f * rest.value
+                }
             ) {
                 val url = "https://www.torn.com/preferences.php#tab=api?&step=addNewKey&title=" +
                     Uri.encode("Abroad Log") + "&user=basic,travel,profile,log&torn=items"
                 ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
             }
-            Box(Modifier.fillMaxWidth().onGloballyPositioned { fieldY = it.boundsInRoot().center.y }) {
+            Box(Modifier.fillMaxWidth().zIndex(1f).onGloballyPositioned { fieldY = it.boundsInRoot().center.y }) {
                 Box(
                     Modifier.fillMaxWidth().graphicsLayer {
                         translationY = if (from >= 0f && fieldY > 0f) (from - fieldY) * (1f - box.value) else 0f
@@ -174,7 +205,10 @@ fun KeyOverlay(vm: Vm, u: UI, reduce: Boolean) {
                 }
             }
             Column(
-                Modifier.graphicsLayer { translationY = (1f - rest.value) * 90.dp.toPx(); alpha = rest.value },
+                Modifier.graphicsLayer {
+                    translationY = -(1f - rest.value) * 62.dp.toPx(); alpha = rest.value
+                    scaleX = 0.86f + 0.14f * rest.value
+                },
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

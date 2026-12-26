@@ -30,7 +30,7 @@ class FView(val rows: List<LogRow>, val blocks: List<Block>, val sum: Sum)
 data class UI(
     val key: String, val setup: Boolean, val snap: Snap?, val pulling: Boolean, val error: String?,
     val tct: Boolean, val motion: Boolean, val mins: Set<Int>, val notif: Boolean, val sched: Int,
-    val live: Boolean, val alarm: Boolean, val bg: Boolean,
+    val live: Boolean, val alarm: Boolean, val bg: Boolean, val tone: String,
     val verifying: Boolean, val setupMsg: String?, val setupErr: Boolean,
     val tab: Int, val filt: Filt, val rows: List<LogRow>, val visits: List<Visit>,
     val items: Map<Int, ItemInfo>, val areas: Map<Int, String>, val view: FView,
@@ -54,7 +54,7 @@ class Vm(app: Application) : AndroidViewModel(app) {
             key = k0, setup = k0.isEmpty(), snap = null, pulling = false, error = null,
             tct = st.bool("tct", false), motion = st.bool("motion", true), mins = st.mins(),
             notif = Alerts.enabled(app), sched = 0,
-            live = Alerts.flag(app, "live", true), alarm = Alerts.flag(app, "alarm", false), bg = st.bool("bg", true),
+            live = Alerts.flag(app, "live", true), alarm = Alerts.flag(app, "alarm", false), tone = Alerts.tone(app), bg = st.bool("bg", true),
             verifying = false, setupMsg = null, setupErr = false,
             tab = 0, filt = Filt(), rows = emptyList(), visits = emptyList(), items = emptyMap(), areas = emptyMap(),
             view = FView(emptyList(), emptyList(), summarize(emptyList())),
@@ -449,6 +449,14 @@ class Vm(app: Application) : AndroidViewModel(app) {
         say(if (v) "Countdown shows while flying" else "Countdown notification off")
     }
 
+    fun setTone(v: String) {
+        val app = getApplication<Application>()
+        Alerts.setTone(app, v)
+        ui.update { it.copy(tone = v) }
+        Alerts.preview(app, v)
+        say("Alarm tone: " + Alerts.TONES.first { it.first == v }.second)
+    }
+
     fun toggleAlarm() {
         val v = !ui.value.alarm
         Alerts.setFlag(getApplication<Application>(), "alarm", v)
@@ -468,7 +476,7 @@ class Vm(app: Application) : AndroidViewModel(app) {
     fun test() {
         if (!ui.value.notif) { say("Allow notifications first."); return }
         Alerts.test(getApplication<Application>())
-        say("A test alert will arrive in 5 seconds")
+        say("Test alert in 15 seconds. Lock the screen now.")
     }
 
     // ---------------------------------------------------------------- data tools

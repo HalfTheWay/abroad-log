@@ -12,6 +12,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.withInfiniteAnimationFrameMillis
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -197,15 +198,27 @@ fun Blobs(mode: String, motion: Boolean) {
     val c1 = animateColorAsState(Color(cs[0]), tween(2500), label = "c1").value
     val c2 = animateColorAsState(Color(cs[1]), tween(2500), label = "c2").value
     val c3 = animateColorAsState(Color(cs[2]), tween(2500), label = "c3").value
-    if (motion) {
-        val t = rememberInfiniteTransition(label = "bg")
-        val a = t.animateFloat(0f, 1f, infiniteRepeatable(tween(32000, easing = LinearEasing), RepeatMode.Reverse), label = "a")
-        val b = t.animateFloat(0f, 1f, infiniteRepeatable(tween(41000, easing = LinearEasing), RepeatMode.Reverse), label = "b")
-        val d = t.animateFloat(0f, 1f, infiniteRepeatable(tween(47000, easing = LinearEasing), RepeatMode.Reverse), label = "d")
-        Canvas(Modifier.fillMaxSize()) { paintBlobs(c1, c2, c3, a.value, b.value, d.value) }
-    } else {
-        Canvas(Modifier.fillMaxSize()) { paintBlobs(c1, c2, c3, 0.5f, 0.5f, 0.5f) }
+    // The drift is very slow, so 20 redraws a second look the same as 120 and leave room for scrolling.
+    // The frame clock stops while the app is not on screen.
+    val secs = produceState(0f, motion) {
+        val start = System.currentTimeMillis()
+        while (motion) {
+            withInfiniteAnimationFrameMillis { value = (System.currentTimeMillis() - start) / 1000f }
+            delay(50)
+        }
     }
+    // graphicsLayer keeps the background redraw from repainting the whole screen.
+    Canvas(Modifier.fillMaxSize().graphicsLayer()) {
+        val s = secs.value
+        if (motion) paintBlobs(c1, c2, c3, wave(s, 32f), wave(s, 41f), wave(s, 47f))
+        else paintBlobs(c1, c2, c3, 0.5f, 0.5f, 0.5f)
+    }
+}
+
+/** Goes 0 to 1 and back, one way every [period] seconds. */
+private fun wave(t: Float, period: Float): Float {
+    val x = (t / period) % 2f
+    return if (x <= 1f) x else 2f - x
 }
 
 private fun DrawScope.paintBlobs(c1: Color, c2: Color, c3: Color, a: Float, b: Float, d: Float) {
@@ -348,8 +361,9 @@ fun LiveTab(vm: Vm, u: UI) {
         val wide = maxWidth >= 640.dp
         val sn = u.snap
         val er = u.error
+        val scroll = rememberScrollState()
         Column(
-            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
+            Modifier.fillMaxWidth().topShade(scroll).verticalScroll(scroll).padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             if (er != null) Glass {
@@ -394,7 +408,6 @@ fun plain(sn: Snap): Pair<String, String> = when (sn.state) {
 @Composable
 fun StatusCard(sn: Snap, tct: Boolean, onLanded: () -> Unit) {
     Glass {
-        H2("Where you are")
         val t = sn.trip
         if (t != null) {
             Text(if (t.dest == "Torn") "Flying back to Torn" else "Flying to ${t.dest}", fontSize = 20.sp)

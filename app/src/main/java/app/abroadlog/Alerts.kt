@@ -6,6 +6,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
+import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
 import android.text.format.DateFormat
@@ -30,9 +31,35 @@ import java.util.concurrent.TimeUnit
 /** Exact local alarms keyed to the arrival time, so they fire with the app closed. Re-planned on every refresh. */
 object Alerts {
     const val CH = "flight_v2"
-    const val CH_ALARM = "landing_alarm_v2"
+    /** Landing alarm tones offered in Settings: file name in res/raw to its label. */
+    val TONES = listOf("landing_alarm" to "Station bell", "alarm_cabin" to "Cabin ding-dong", "alarm_radar" to "Urgent beeps")
+
+    fun tone(c: Context) = prefs(c).getString("tone", null) ?: TONES.first().first
+    fun setTone(c: Context, v: String) { prefs(c).edit().putString("tone", v).apply() }
+
+    /** Each tone has its own channel, because Android fixes a channel's sound when it is created. */
+    private fun alarmId(name: String) = "landing_alarm_v4_$name"
+    fun alarmChannel(c: Context) = alarmId(tone(c))
+
+    private var player: MediaPlayer? = null
+
+    /** Plays a tone on the alarm volume so it can be heard while choosing. */
+    fun preview(c: Context, name: String) {
+        player?.release()
+        player = null
+        try {
+            val p = MediaPlayer()
+            p.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build())
+            p.setDataSource(c.applicationContext, Uri.parse("android.resource://${c.packageName}/raw/$name"))
+            p.setOnCompletionListener { it.release(); if (player === it) player = null }
+            p.prepare()
+            p.start()
+            player = p
+        } catch (e: Exception) { }
+    }
     const val CH_LIVE = "flight_live"
-    private const val LIVE_ID = 2000
+    const val LIVE_ID = 2000
+    const val STOP_ID = 998
     val IV = listOf(30, 15, 10, 5, 2, 1, 0)
     private val HM24 = DateTimeFormatter.ofPattern("HH:mm", java.util.Locale.US)
     private val HM12 = DateTimeFormatter.ofPattern("h:mm a", java.util.Locale.US)
@@ -47,23 +74,25 @@ object Alerts {
         // A channel's sound cannot change after it is created, so the old channels are removed and new ones made.
         nm.deleteNotificationChannel("flight")
         nm.deleteNotificationChannel("landing_alarm")
+        nm.deleteNotificationChannel("landing_alarm_v2")
+        nm.deleteNotificationChannel("landing_alarm_v3")
         // Sounds are addressed by name: resource numbers can change between builds.
-        fun tone(name: String) = Uri.parse("android.resource://${c.packageName}/raw/$name")
+        fun sound(name: String) = Uri.parse("android.resource://${c.packageName}/raw/$name")
         val soft = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_NOTIFICATION)
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
         nm.createNotificationChannel(
             NotificationChannelCompat.Builder(CH, NotificationManagerCompat.IMPORTANCE_HIGH)
                 .setName("Flight alerts").setVibrationEnabled(true)
-                .setSound(tone("cabin_chime"), soft).build()
+                .setSound(sound("cabin_chime"), soft).build()
         )
         val attrs = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_ALARM)
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
-        nm.createNotificationChannel(
-            NotificationChannelCompat.Builder(CH_ALARM, NotificationManagerCompat.IMPORTANCE_HIGH)
-                .setName("Landing alarm").setVibrationEnabled(true)
-                .setSound(tone("landing_alarm"), attrs).build()
+        for ((name, label) in TONES) nm.createNotificationChannel(
+            NotificationChannelCompat.Builder(alarmId(name), NotificationManagerCompat.IMPORTANCE_HIGH)
+                .setName("Landing alarm: $label").setVibrationEnabled(true)
+                .setSound(sound(name), attrs).build()
         )
         nm.createNotificationChannel(
             NotificationChannelCompat.Builder(CH_LIVE, NotificationManagerCompat.IMPORTANCE_LOW)
@@ -80,20 +109,30 @@ object Alerts {
         return "Arrival $u TCT / $l" + (if (is24) " local" else "") + ", $plane"
     }
 
-    private fun set(c: Context, id: Int, at: Long, title: String, body: String, ch: String) {
+    private fun openApp(c: Context) = PendingIntent.getActivity(
+        c, 0, Intent(c, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+    )
+
+    private fun set(
+        c: Context, id: Int, at: Long, title: String, body: String, ch: String,
+        dest: String = "", arrMs: Long = 0L, clock: Boolean = true
+    ) {
         val am = c.getSystemService(AlarmManager::class.java)
         val i = Intent(c, AlertReceiver::class.java)
             .putExtra("id", id).putExtra("t", title).putExtra("b", body).putExtra("ch", ch)
+            .putExtra("d", dest).putExtra("arr", arrMs)
         val pi = PendingIntent.getBroadcast(c, id, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        if (Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms())
-            am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
-        else
+        if (Build.VERSION.SDK_INT >= 31 && !am.canScheduleExactAlarms())
             am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+        else if (clock)
+            am.setAlarmClock(AlarmManager.AlarmClockInfo(at, openApp(c)), pi)
+        else
+            am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
     }
 
     private fun cancelAll(c: Context) {
         val am = c.getSystemService(AlarmManager::class.java)
-        for (m in IV) {
+        for (m in IV + (STOP_ID - 1000)) {
             val pi = PendingIntent.getBroadcast(
                 c, 1000 + m, Intent(c, AlertReceiver::class.java),
                 PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
@@ -103,25 +142,38 @@ object Alerts {
         NotificationManagerCompat.from(c).cancel(LIVE_ID)
     }
 
-    /** A countdown the system itself keeps ticking in the notification shade, so it works with the app closed. */
-    private fun postLive(c: Context, dest: String, text: String, arrMs: Long) {
-        val open = PendingIntent.getActivity(
-            c, 0, Intent(c, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-        val n = NotificationCompat.Builder(c, CH_LIVE)
+    /** A countdown the system itself keeps ticking in the notification shade. */
+    private fun countdown(c: Context, dest: String, text: String, arrMs: Long) =
+        NotificationCompat.Builder(c, CH_LIVE)
             .setSmallIcon(R.drawable.ic_stat)
             .setContentTitle(if (dest == "Torn") "Returning to Torn" else "Flying to $dest")
             .setContentText(text)
             .setWhen(arrMs).setShowWhen(true).setUsesChronometer(true).setChronometerCountDown(true)
             .setOngoing(true).setOnlyAlertOnce(true)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .setContentIntent(openApp(c))
+
+    private fun postLive(c: Context, dest: String, text: String, arrMs: Long) {
+        val n = countdown(c, dest, text, arrMs)
             .setTimeoutAfter((arrMs - System.currentTimeMillis()).coerceAtLeast(1000L) + 3000L)
-            .setContentIntent(open)
             .build()
         try { NotificationManagerCompat.from(c).notify(LIVE_ID, n) } catch (e: SecurityException) { }
     }
 
-    private fun landCh(c: Context) = if (flag(c, "alarm", false)) CH_ALARM else CH
+    fun inFlight(c: Context) = prefs(c).getLong("arr", 0) > System.currentTimeMillis()
+
+    fun flightNotification(c: Context): android.app.Notification {
+        val p = prefs(c)
+        return countdown(c, p.getString("dest", "") ?: "", p.getString("body", "") ?: "", p.getLong("arr", 0)).build()
+    }
+
+    /** Starts the service and the one alarm that shuts it down after landing. */
+    private fun keepAwake(c: Context, arrMs: Long) {
+        set(c, STOP_ID, arrMs + 5000, "", "", CH, clock = false)
+        FlightService.start(c)
+    }
+
+    private fun landCh(c: Context) = if (flag(c, "alarm", false)) alarmChannel(c) else CH
 
     /** Returns how many alerts are scheduled for the current flight. */
     fun plan(c: Context, trip: Trip?, plane: String, mins: Set<Int>): Int {
@@ -131,8 +183,14 @@ object Alerts {
         val alarm = flag(c, "alarm", false)
         val key = if (trip == null || !on) "none|$on" else
             "v2|${trip.arrMs / 15000}|${trip.dest}|${mins.sorted()}|$live|$alarm"
-        if (key == p.getString("pk", null)) return p.getInt("pn", 0)
-        cancelAll(c)
+        if (key == p.getString("pk", null)) {
+            // Android may have refused or stopped the service earlier; opening the app brings it back.
+            if (trip != null && on && live && trip.arrMs > System.currentTimeMillis()) FlightService.start(c)
+            return p.getInt("pn", 0)
+        }
+        // After a normal landing an alarm may be due this very second, so it is left to ring.
+        val landed = trip == null && p.getLong("arr", 0) in 1..System.currentTimeMillis()
+        if (!landed) cancelAll(c)
         var n = 0
         val e = p.edit()
         if (trip != null && on) {
@@ -142,7 +200,7 @@ object Alerts {
             for (m in mins) {
                 val at = trip.arrMs - m * 60_000L
                 if (at > now + 3000) {
-                    set(c, 1000 + m, at, title(trip.dest, m), text, landCh(c))
+                    set(c, 1000 + m, at, title(trip.dest, m), text, landCh(c), trip.dest, trip.arrMs)
                     n++
                 }
             }
@@ -153,6 +211,8 @@ object Alerts {
             e.putLong("arr", 0)
         }
         e.putString("pk", key).putInt("pn", n).apply()
+        if (trip != null && on && live && trip.arrMs > System.currentTimeMillis()) keepAwake(c, trip.arrMs)
+        else FlightService.stop(c)
         return n
     }
 
@@ -168,36 +228,48 @@ object Alerts {
         channel(c)
         for (m in mins) {
             val at = arr - m * 60_000L
-            if (at > now + 3000) set(c, 1000 + m, at, title(dest, m), text, landCh(c))
+            if (at > now + 3000) set(c, 1000 + m, at, title(dest, m), text, landCh(c), dest, arr)
         }
-        if (flag(c, "live", true)) postLive(c, dest, text, arr)
+        if (flag(c, "live", true)) {
+            postLive(c, dest, text, arr)
+            keepAwake(c, arr)
+        }
     }
 
     fun test(c: Context) {
         channel(c)
-        set(c, 999, System.currentTimeMillis() + 5000, "Test alert", "Flight alerts are working.", landCh(c))
+        set(c, 999, System.currentTimeMillis() + 15000, "Test alert", "Flight alerts are working.", landCh(c))
     }
 }
 
 class AlertReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) {
+        val id = i.getIntExtra("id", 0)
+        if (id == Alerts.STOP_ID) {
+            FlightService.stop(c)
+            NotificationManagerCompat.from(c).cancel(Alerts.LIVE_ID)
+            return
+        }
         Alerts.channel(c)
+        // A held-back alert must not claim there is still time left.
+        val arr = i.getLongExtra("arr", 0)
+        val title = if (arr > 0 && System.currentTimeMillis() >= arr) "Landed: ${i.getStringExtra("d")}" else i.getStringExtra("t")
         val open = PendingIntent.getActivity(
             c, 0, Intent(c, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         // Alarms set by the previous version still name the old channels.
-        val ch = if (i.getStringExtra("ch")?.startsWith("landing_alarm") == true) Alerts.CH_ALARM else Alerts.CH
+        val ch = if (i.getStringExtra("ch")?.startsWith("landing_alarm") == true) Alerts.alarmChannel(c) else Alerts.CH
         val n = NotificationCompat.Builder(c, ch)
             .setSmallIcon(R.drawable.ic_stat)
-            .setContentTitle(i.getStringExtra("t"))
+            .setContentTitle(title)
             .setContentText(i.getStringExtra("b"))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setAutoCancel(true)
             .setContentIntent(open)
             .build()
-        try { NotificationManagerCompat.from(c).notify(i.getIntExtra("id", 0), n) } catch (e: SecurityException) { }
+        try { NotificationManagerCompat.from(c).notify(id, n) } catch (e: SecurityException) { }
     }
 }
 
