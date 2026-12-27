@@ -90,16 +90,16 @@ fun blocks(rows: List<LogRow>, visits: List<Visit>, tct: Boolean): List<Block> {
 
 @Composable
 fun FilterLine(vm: Vm, u: UI) {
-    Glass {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Showing", color = Mu, fontSize = 12.sp)
-                Text(filtText(u.filt, u.items), fontWeight = FontWeight.Medium)
-                Text("${u.view.rows.size} entries", color = Mu, fontSize = 12.sp)
-            }
-            Spacer(Modifier.width(12.dp))
-            Btn("Change filter", true) { vm.openFilter() }
-        }
+    Glass(gap = 8.dp) {
+        Btn("Change filter", true, modifier = Modifier.fillMaxWidth()) { vm.openFilter() }
+        Text(
+            filtText(u.filt, u.items), fontWeight = FontWeight.Medium,
+            textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()
+        )
+        Text(
+            "${u.view.rows.size} entries", color = Mu, fontSize = 12.sp,
+            textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()
+        )
     }
 }
 
@@ -324,6 +324,9 @@ fun FlightBlock(b: Block.Flight, u: UI) {
 @Composable
 fun SummaryTab(vm: Vm, u: UI) {
     val scroll = rememberScrollState()
+    val xlsx = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    ) { uri -> if (uri != null) vm.exportXlsx(uri) }
     val s = u.view.sum
     Column(
         Modifier.fillMaxSize().topShade(scroll).verticalScroll(scroll).padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp + BarCurve),
@@ -334,7 +337,10 @@ fun SummaryTab(vm: Vm, u: UI) {
             Glass { Note(if (u.rows.isEmpty()) "No transactions yet." else "Nothing matches this filter. Tap Change filter and pick a longer period.") }
         } else {
             Glass {
-                H2("Totals")
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) { H2("Totals") }
+                    Btn("Export Excel") { xlsx.launch("torn-travel-report.xlsx") }
+                }
                 if (s.bTx > 0) KV("Total spent", money(s.spent))
                 if (s.sTx > 0) KV("Total sold", money(s.sold))
                 if (s.bTx > 0) KV("Items bought", s.bq.toString())
@@ -502,7 +508,7 @@ fun SettingsTab(vm: Vm, u: UI) {
             if (u.areas.isEmpty()) Text("None learned yet.", color = Mu)
             u.areas.entries.sortedBy { it.key }.forEach { KV("Area ${it.key}", it.value) }
         }
-        Text("Abroad Log 2.9", color = Mu, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+        Text("Abroad Log 3.0", color = Mu, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
     }
     if (confirm) {
         AlertDialog(

@@ -113,7 +113,7 @@ object Halt {
     fun text(st: Store): String = when (val c = st.lng("halt_code", 0).toInt()) {
         2 -> "Torn rejected the API key, so auto-refresh is paused. Change the key in Settings."
         16 -> "The key does not have enough access, so auto-refresh is paused. Make a new key."
-        else -> "Torn is refusing requests for now (code $c), so auto-refresh is paused. Pull down to retry."
+        else -> "Torn is refusing requests for now (code $c), so auto-refresh is paused. It resumes by itself later."
     }
 }
 

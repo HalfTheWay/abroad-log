@@ -545,6 +545,24 @@ class Vm(app: Application) : AndroidViewModel(app) {
     fun exportCsv(uri: Uri) = save("CSV file", uri) { csv() }
     fun exportJson(uri: Uri) = save("Backup", uri) { json() }
 
+    fun exportXlsx(uri: Uri) {
+        viewModelScope.launch {
+            setBusy("Building the Excel report")
+            val v = ui.value
+            val ok = withContext(Dispatchers.IO) {
+                try {
+                    val out = getApplication<Application>().contentResolver.openOutputStream(uri) ?: throw IOException("no stream")
+                    out.use { writeReport(it, v, hist.deps) }
+                    true
+                } catch (e: Exception) {
+                    false
+                }
+            }
+            clearBusy()
+            say(if (ok) "Excel report saved" else "Could not save the file")
+        }
+    }
+
     fun importJson(uri: Uri) {
         viewModelScope.launch {
             setBusy("Reading backup")

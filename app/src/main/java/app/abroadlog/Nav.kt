@@ -126,18 +126,14 @@ fun UpdatedPill(at: Long, tct: Boolean, reduce: Boolean, modifier: Modifier = Mo
     }
 }
 
-/** A soft shadow under the top bar, shown only once something has scrolled beneath it. */
-@Composable
-fun Modifier.topShade(s: ScrollableState): Modifier {
-    val a by animateFloatAsState(if (s.canScrollBackward) 1f else 0f, tween(200), label = "shade")
-    return this.drawWithContent {
-        drawContent()
-        val h = 28.dp.toPx()
-        if (a > 0f) drawRect(
-            Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.6f * a), Color.Transparent), endY = h),
-            size = Size(size.width, h)
-        )
-    }
+/** A soft shadow under the top bar, shown only once something has scrolled beneath it. Read while drawing, so scrolling never recomposes. */
+fun Modifier.topShade(s: ScrollableState): Modifier = this.drawWithContent {
+    drawContent()
+    val h = 28.dp.toPx()
+    if (s.canScrollBackward) drawRect(
+        Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.6f), Color.Transparent), endY = h),
+        size = Size(size.width, h)
+    )
 }
 
 val BarCurve = 22.dp

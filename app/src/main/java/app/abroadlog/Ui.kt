@@ -40,6 +40,8 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
@@ -105,13 +107,29 @@ private class Keep(
 
 @Composable
 fun Root(vm: Vm) {
+    Box(Modifier.fillMaxSize()) {
+        AppScreens(vm)
+        AodHost(vm)
+    }
+}
+
+/** "In a Japanese hospital ..." is abroad. "In hospital ..." without a nationality is Torn City. */
+private val ABROAD_HOSPITAL = Regex("^\\s*in\\s+an?\\s+(?!torn\\b)(?!city\\b)[a-z][a-z .'-]*?\\s+hospital\\b", RegexOption.IGNORE_CASE)
+
+@Composable
+private fun AppScreens(vm: Vm) {
     val u by vm.ui.collectAsState()
     val ctx = LocalContext.current
     val reduce = remember {
         Settings.Global.getFloat(ctx.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
     }
     val sn = u.snap
-    val mode = if (sn?.trip != null) "flying" else if (sn?.state == "Abroad") "abroad" else "home"
+    val mode = when {
+        sn?.trip != null -> "flying"
+        sn?.state == "Hospital" && ABROAD_HOSPITAL.containsMatchIn(sn.desc) -> "hospital"
+        sn?.state == "Abroad" -> "landed"
+        else -> "torn"
+    }
     // The busy card only appears if the task lasts more than a moment, so quick actions do not flash it.
     val working = u.busy != null && !u.hidden
     var show by remember { mutableStateOf(false) }
@@ -204,9 +222,10 @@ fun BusyOverlay(msg: String, detail: String?, onHide: (() -> Unit)?) {
 @Composable
 fun Blobs(mode: String, motion: Boolean) {
     val cs = when (mode) {
-        "flying" -> listOf(0xFF1F6A52, 0xFF2A4A8A, 0xFF2F5A22)
-        "abroad" -> listOf(0xFF8A5A14, 0xFF6A2F2F, 0xFF2F5A22)
-        else -> listOf(0xFF2F5A22, 0xFF4A3A1C, 0xFF1D4A4A)
+        "flying" -> listOf(0xFF1F4E8A, 0xFF2A3F9A, 0xFF17607A)
+        "hospital" -> listOf(0xFF8A1F1F, 0xFF6A2222, 0xFF5A1A2E)
+        "landed" -> listOf(0xFF2F6A22, 0xFF1F5A3A, 0xFF4A5A1A)
+        else -> listOf(0xFF474C52, 0xFF34383D, 0xFF535960)
     }
     val c1 = animateColorAsState(Color(cs[0]), tween(2500), label = "c1").value
     val c2 = animateColorAsState(Color(cs[1]), tween(2500), label = "c2").value
@@ -332,7 +351,7 @@ fun Main(vm: Vm, u: UI, reduce: Boolean) {
         Column(Modifier.align(Alignment.TopCenter).widthIn(max = 840.dp).fillMaxSize().padding(bottom = barHeight - BarCurve)) {
             Header(vm, u)
             Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
-                PullToRefreshBox(isRefreshing = u.pulling, onRefresh = { vm.kick(true) }, modifier = Modifier.fillMaxSize()) {
+                Box(Modifier.fillMaxSize()) {
                     AnimatedContent(
                         targetState = u.tab,
                         transitionSpec = {
@@ -366,11 +385,15 @@ fun ClockText(tct: Boolean) {
 
 @Composable
 fun Header(vm: Vm, u: UI) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("Abroad Log", fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f).semantics { heading() })
         ClockText(u.tct)
-        Spacer(Modifier.width(12.dp))
-        Btn("Refresh", enabled = !u.refreshing) { vm.kick() }
+        val now by rememberNow()
+        val t = u.snap?.trip
+        if (t != null && t.arrMs > now) {
+            Spacer(Modifier.width(12.dp))
+            MoonButton { Aod.on = true }
+        }
     }
 }
 
@@ -391,7 +414,7 @@ fun LiveTab(vm: Vm, u: UI) {
             if (sn == null) {
                 if (er == null) Skeleton()
             } else {
-                StatusCard(sn, u.tct) { vm.kick() }
+                StatusCard(sn, u.tct, u.motion) { vm.kick() }
                 if (wide) {
                     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         PlayerCard(sn, Modifier.weight(1f).fillMaxHeight())
@@ -425,7 +448,16 @@ fun plain(sn: Snap): Pair<String, String> = when (sn.state) {
 }
 
 @Composable
-fun StatusCard(sn: Snap, tct: Boolean, onLanded: () -> Unit) {
+fun StatusCard(sn: Snap, tct: Boolean, motion: Boolean, onLanded: () -> Unit) {
+    val trip = sn.trip
+    Box(Modifier.fillMaxWidth().onGloballyPositioned { if (trip != null) Aod.card = it.boundsInRoot() }) {
+        FlightText(sn, tct, onLanded)
+        if (trip != null) Radar(trip, motion, Ac.copy(alpha = 0.4f), 33L, Modifier.matchParentSize().clip(RoundedCornerShape(12.dp)))
+    }
+}
+
+@Composable
+private fun FlightText(sn: Snap, tct: Boolean, onLanded: () -> Unit) {
     Glass {
         val t = sn.trip
         if (t != null) {
