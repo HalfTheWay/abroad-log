@@ -63,10 +63,11 @@ private fun flown(t: Trip, now: Long): Float {
 
 /** Ripples like a drop on a pond. The drop travels along the top edge with the flight: rightward going out, leftward coming home. */
 @Composable
-fun Radar(t: Trip, moving: Boolean, color: Color, frameMs: Long, modifier: Modifier) {
+fun Radar(t: Trip, moving: Boolean, color: Color, frameMs: Long, modifier: Modifier, behindAod: Boolean = false) {
     val secs = produceState(0f, moving) {
         val start = System.currentTimeMillis()
         while (moving) {
+            if (behindAod && Aod.on) { delay(500); continue }
             withInfiniteAnimationFrameMillis { value = (System.currentTimeMillis() - start) / 1000f }
             delay(frameMs)
         }
@@ -203,7 +204,7 @@ private fun AodScreen(t: Trip, onLive: Boolean, onClosed: () -> Unit) {
                 .clip(RoundedCornerShape((14f * (1f - p.value)).dp))
         ) {
             Radar(
-                t, Aod.on, Ac.copy(alpha = 0.3f), 33L,
+                t, Aod.on, Ac.copy(alpha = 0.3f), 80L,
                 Modifier.fillMaxSize().graphicsLayer { alpha = rings.value * (if (grow) 1f else p.value) }
             )
         }

@@ -173,6 +173,7 @@ private fun AppScreens(vm: Vm) {
         ) {
             KeyOverlay(vm, u, reduce)
         }
+        ErrorBanner(u.alert, reduce, Modifier.align(Alignment.TopCenter)) { vm.closeAlert() }
         if (pick != null) keep.pick = pick
         AnimatedVisibility(
             visible = pick != null,
@@ -235,6 +236,7 @@ fun Blobs(mode: String, motion: Boolean) {
     val secs = produceState(0f, motion) {
         val start = System.currentTimeMillis()
         while (motion) {
+            if (Aod.on) { delay(500); continue }
             withInfiniteAnimationFrameMillis { value = (System.currentTimeMillis() - start) / 1000f }
             delay(50)
         }
@@ -408,9 +410,6 @@ fun LiveTab(vm: Vm, u: UI) {
             Modifier.fillMaxWidth().topShade(scroll).verticalScroll(scroll).padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp + BarCurve),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            if (er != null) Glass {
-                Note(if (sn != null) "Refresh failed: $er Showing data from ${fmt(sn.at / 1000, u.tct)}." else er, true)
-            }
             if (sn == null) {
                 if (er == null) Skeleton()
             } else {
@@ -452,7 +451,7 @@ fun StatusCard(sn: Snap, tct: Boolean, motion: Boolean, onLanded: () -> Unit) {
     val trip = sn.trip
     Box(Modifier.fillMaxWidth().onGloballyPositioned { if (trip != null) Aod.card = it.boundsInRoot() }) {
         FlightText(sn, tct, onLanded)
-        if (trip != null) Radar(trip, motion, Ac.copy(alpha = 0.4f), 33L, Modifier.matchParentSize().clip(RoundedCornerShape(12.dp)))
+        if (trip != null) Radar(trip, motion, Ac.copy(alpha = 0.4f), 33L, Modifier.matchParentSize().clip(RoundedCornerShape(12.dp)), behindAod = true)
     }
 }
 
@@ -545,6 +544,34 @@ fun Skeleton() {
                 Modifier.fillMaxWidth(w).height(16.dp).clip(RoundedCornerShape(4.dp))
                     .background(Color.White.copy(alpha = 0.14f)).graphicsLayer { alpha = a.value }
             )
+        }
+    }
+}
+
+/** Looks like a push notification at the top of the screen, and only the cross removes it. */
+@Composable
+fun ErrorBanner(text: String?, reduce: Boolean, modifier: Modifier, onClose: () -> Unit) {
+    var last by remember { mutableStateOf("") }
+    if (text != null) last = text
+    AnimatedVisibility(
+        visible = text != null, modifier = modifier,
+        enter = if (reduce) EnterTransition.None else slideInVertically(tween(320)) { -it } + fadeIn(tween(320)),
+        exit = if (reduce) ExitTransition.None else slideOutVertically(tween(240)) { -it } + fadeOut(tween(240))
+    ) {
+        val shape = RoundedCornerShape(16.dp)
+        Row(
+            Modifier.statusBarsPadding().padding(10.dp).widthIn(max = 600.dp).fillMaxWidth()
+                .clip(shape).background(Color(0xFF0B0B0B)).border(1.dp, Er.copy(alpha = 0.6f), shape)
+                .padding(start = 14.dp, top = 6.dp, bottom = 12.dp, end = 4.dp)
+        ) {
+            Column(Modifier.weight(1f).padding(top = 6.dp)) {
+                Text("Refresh failed", color = Er, fontWeight = FontWeight.Bold)
+                Text(last, color = Tx, fontSize = 13.sp)
+            }
+            Box(
+                Modifier.size(44.dp).clickable(onClickLabel = "Close", onClick = onClose),
+                contentAlignment = Alignment.Center
+            ) { Text("✕", color = Mu, fontSize = 18.sp) }
         }
     }
 }

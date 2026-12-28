@@ -158,6 +158,7 @@ fun FilterPanel(vm: Vm, u: UI) {
                     }
                 }
 
+                Divide()
                 Text("Type", color = Mu, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf('a' to "All", 'b' to "Bought", 's' to "Sold").forEach { (k, l) ->
@@ -168,8 +169,34 @@ fun FilterPanel(vm: Vm, u: UI) {
                     }
                 }
 
+                fun itemsIn(country: String) = u.rows.filter { country.isEmpty() || u.tags[it.id]?.country == country }
+                    .flatMap { it.items }.map { it.id }.filter { it > 0 }.toSet()
+
+                Divide()
+                Text("Plane type", color = Mu, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                val planes = u.tags.values.map { it.plane }.filter { it.isNotEmpty() }.distinct().sorted()
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = d.plane.isEmpty(), onClick = { d = d.copy(plane = "") }, label = { Text("All planes") })
+                    planes.forEach { p -> FilterChip(selected = d.plane == p, onClick = { d = d.copy(plane = p) }, label = { Text(p) }) }
+                }
+
+                Divide()
+                Text("Trip country", color = Mu, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                val countries = u.tags.values.map { it.country }.filter { it.isNotEmpty() }.distinct().sorted()
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = d.country.isEmpty(), onClick = { d = d.copy(country = "") }, label = { Text("All countries") })
+                    countries.forEach { c ->
+                        FilterChip(
+                            selected = d.country == c, label = { Text(c) },
+                            // An item that this country never traded is dropped, so the result cannot come out empty by mistake.
+                            onClick = { d = d.copy(country = c, itemF = if (d.itemF in itemsIn(c)) d.itemF else 0) }
+                        )
+                    }
+                }
+
+                Divide()
                 Text("Item", color = Mu, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                val ids = u.rows.flatMap { it.items }.map { it.id }.filter { it > 0 }.toSet().sortedBy { u.items[it]?.name ?: "~" }
+                val ids = itemsIn(d.country).sortedBy { u.items[it]?.name ?: "~" }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(selected = d.itemF == 0, onClick = { d = d.copy(itemF = 0) }, label = { Text("All items") })
                     ids.forEach { id ->
@@ -195,6 +222,12 @@ fun FilterPanel(vm: Vm, u: UI) {
     }
 }
 
+/** The white line between two groups of choices. */
+@Composable
+private fun Divide() {
+    Spacer(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.35f)))
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DatePick(word: String, initial: LocalDate?, onDone: (LocalDate) -> Unit, onBack: () -> Unit) {
@@ -207,9 +240,20 @@ fun DatePick(word: String, initial: LocalDate?, onDone: (LocalDate) -> Unit, onB
         contentAlignment = Alignment.Center
     ) {
         Column(Modifier.widthIn(max = 400.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(12.dp)) {
-            Text(word, fontSize = 44.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 8.dp).semantics { heading() })
+            Text(
+                word, fontSize = 44.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp).semantics { heading() }
+            )
             DatePicker(
                 state = ps, showModeToggle = false, title = null,
+                headline = {
+                    val day = ps.selectedDateMillis?.let { Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate() }
+                    Text(
+                        day?.let { "${it.dayOfMonth} ${it.month.name.lowercase().replaceFirstChar { c -> c.uppercase() }} ${it.year}" } ?: "Pick a day",
+                        fontSize = 28.sp, textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 14.dp)
+                    )
+                },
                 modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)),
                 colors = DatePickerDefaults.colors(containerColor = Color(0xFF222B1F))
             )
@@ -458,10 +502,16 @@ fun SettingsTab(vm: Vm, u: UI) {
         }
         Glass(gap = 10.dp) {
             H2("Arrival alerts")
-            if (u.notif) Note(
-                "Notifications are on." + (if (u.sched > 0) "\n${u.sched} alert" + (if (u.sched > 1) "s are" else " is") + " set for this flight." else ""),
-                center = true
-            )
+            if (u.notif) {
+                val before = u.mins.maxOrNull() ?: -1
+                val plan = when {
+                    u.sched <= 0 || before < 0 -> ""
+                    before == 0 -> "\nYou'll be alerted when you land."
+                    before == 1 -> "\nYou'll be alerted 1 minute before landing."
+                    else -> "\nYou'll be alerted $before minutes before landing."
+                }
+                Note("Notifications are on.$plan", center = true)
+            }
             else {
                 Note("Notifications are off, so no alert can reach you.", true)
                 Btn("Allow notifications", true, modifier = Modifier.fillMaxWidth()) { ask() }
@@ -502,7 +552,7 @@ fun SettingsTab(vm: Vm, u: UI) {
                 vm.changeKey()
             }
         }
-        Text("Abroad Log 3.1", color = Mu, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+        Text("Abroad Log 3.2", color = Mu, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
     }
     if (confirm) {
         AlertDialog(

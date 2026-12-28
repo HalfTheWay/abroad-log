@@ -44,7 +44,12 @@ class MainActivity : ComponentActivity() {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 while (true) {
                     vm.refresh()
-                    delay(vm.nextDelay())
+                    // Checked every few seconds, so leaving the always-on screen goes straight back to the short interval.
+                    var waited = 0L
+                    do {
+                        delay(5_000)
+                        waited += 5_000
+                    } while (waited < if (Aod.on) maxOf(vm.nextDelay(), 120_000L) else vm.nextDelay())
                 }
             }
         }

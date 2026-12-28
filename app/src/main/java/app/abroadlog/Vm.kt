@@ -42,7 +42,10 @@ data class UI(
     val items: Map<Int, ItemInfo>, val areas: Map<Int, String>, val view: FView,
     val logOn: Boolean, val logDenied: Boolean, val histBusy: Boolean, val itemsDenied: Boolean,
     val busy: String?, val busyDetail: String?, val hideable: Boolean, val hidden: Boolean, val msg: String?,
-    val showFilter: Boolean, val refreshing: Boolean
+    val showFilter: Boolean, val refreshing: Boolean,
+    val tags: Map<String, Tag> = emptyMap(),
+    /** An error banner. It stays until the person closes it. */
+    val alert: String? = null
 )
 
 class Vm(app: Application) : AndroidViewModel(app) {
@@ -143,11 +146,22 @@ class Vm(app: Application) : AndroidViewModel(app) {
     /** Applies the filter to the stored history on a background thread. */
     private suspend fun computeView() {
         val v = ui.value
-        val fv = withContext(Dispatchers.Default) {
-            val rows = filterRows(v.rows, v.filt, v.tct)
-            FView(rows, blocks(rows, v.visits, v.tct), summarize(rows))
+        val (tags, fv) = withContext(Dispatchers.Default) {
+            val tags = tagRows(v.rows, v.visits, v.areas)
+            val rows = filterRows(v.rows, v.filt, v.tct, tags)
+            tags to FView(rows, blocks(rows, v.visits, v.tct), summarize(rows))
         }
-        ui.update { it.copy(view = fv) }
+        ui.update { it.copy(view = fv, tags = tags) }
+    }
+
+    private fun tagRows(rows: List<LogRow>, visits: List<Visit>, areas: Map<Int, String>): Map<String, Tag> {
+        val deps = hist.deps.associateBy { it.ts }
+        return rows.associate { r ->
+            val visit = tripAt(visits, r.ts)
+            val country = if (visit != null) areas[visit.dest] ?: "Area ${visit.dest}" else areas[r.area] ?: r.place
+            val dep = visit?.let { deps[it.key] }
+            r.id to Tag(country, if (dep != null) planeName(dep, country) else "")
+        }
     }
 
     private fun recompute() {
@@ -233,12 +247,28 @@ class Vm(app: Application) : AndroidViewModel(app) {
         return s
     }
 
+    private var dismissed: String? = null
+
+    /** A closed banner does not come back for the same problem until a refresh has worked again. */
+    private fun raise(problem: String) {
+        if (problem == dismissed) return
+        val sn = ui.value.snap
+        val since = if (sn != null) " Showing data from ${fmt(sn.at / 1000, ui.value.tct)}." else ""
+        ui.update { it.copy(alert = problem + since) }
+    }
+
+    fun closeAlert() {
+        dismissed = ui.value.error
+        ui.update { it.copy(alert = null) }
+    }
+
     /** Returns true when the status was refreshed. */
     suspend fun refresh(auto: Boolean = true): Boolean {
         val k = ui.value.key
         if (k.isEmpty() || ui.value.setup) return false
         if (auto && Halt.active(st)) {
             ui.update { it.copy(error = Halt.text(st)) }
+            raise(Halt.text(st))
             return false
         }
         if (!mu.tryLock()) return false
@@ -250,6 +280,7 @@ class Vm(app: Application) : AndroidViewModel(app) {
             val a = getApplication<Application>()
             val n = Alerts.plan(a, snap.trip, snap.trip?.let { Torn.plane(it) } ?: "", ui.value.mins)
             val am = areaMap()
+            dismissed = null
             ui.update { it.copy(snap = snap, error = null, notif = Alerts.enabled(a), sched = n, areas = am) }
             startHistory(false)
             return true
@@ -258,6 +289,7 @@ class Vm(app: Application) : AndroidViewModel(app) {
         } catch (e: Exception) {
             if (e is ApiError) Halt.set(st, e.code) else fails = minOf(5, fails + 1)
             ui.update { it.copy(error = msgOf(e)) }
+            raise(msgOf(e))
             return false
         } finally {
             mu.unlock()
@@ -271,7 +303,7 @@ class Vm(app: Application) : AndroidViewModel(app) {
             val ok = refresh(false)
             ui.update { it.copy(refreshing = false, pulling = false) }
             // A successful update is shown by the "Updated" pill above the menu.
-            if (!ok) say(if (ui.value.error != null) "Could not refresh. See the message above." else "Already refreshing")
+            if (!ok) say(if (ui.value.error != null) "Could not refresh" else "Already refreshing")
         }
     }
 

@@ -37,14 +37,32 @@ class Sum(
 )
 
 /** What the History and Summary tabs show. "kind" is a (all), b (buys) or s (sells). */
-data class Filt(val period: String = "7", val from: String = "", val to: String = "", val kind: Char = 'a', val itemF: Int = 0)
+data class Filt(
+    val period: String = "7", val from: String = "", val to: String = "", val kind: Char = 'a', val itemF: Int = 0,
+    val country: String = "", val plane: String = ""
+)
 
-fun filterRows(rows: List<LogRow>, f: Filt, tct: Boolean): List<LogRow> {
+/** Where a transaction happened and which plane flew there. Empty when unknown. */
+data class Tag(val country: String, val plane: String)
+
+fun planeName(d: Dep, country: String): String {
+    val guess = Torn.plane(Trip(country, null, d.ts, d.ts + d.dur, 0L)).removeSuffix(" (est.)")
+    return when (d.method) {
+        "standard" -> "Standard"
+        "business" -> "Business Class"
+        "personal" -> if (guess.startsWith("Airstrip") || guess.startsWith("Private")) guess else "Airstrip or Private"
+        else -> if (guess == "Unknown") "" else guess
+    }
+}
+
+fun filterRows(rows: List<LogRow>, f: Filt, tct: Boolean, tags: Map<String, Tag>): List<LogRow> {
     val b = bounds(f.period, f.from, f.to, tct, System.currentTimeMillis() / 1000)
     return rows.filter { r ->
         r.ts >= b.first && r.ts < b.second &&
             (f.kind == 'a' || r.kind == f.kind) &&
-            (f.itemF == 0 || r.items.any { it.id == f.itemF })
+            (f.itemF == 0 || r.items.any { it.id == f.itemF }) &&
+            (f.country.isEmpty() || tags[r.id]?.country == f.country) &&
+            (f.plane.isEmpty() || tags[r.id]?.plane == f.plane)
     }
 }
 
@@ -59,7 +77,8 @@ fun filtText(f: Filt, items: Map<Int, ItemInfo>): String {
     }
     val k = when (f.kind) { 'b' -> "Purchases only"; 's' -> "Sales only"; else -> "Buys and sells" }
     val i = if (f.itemF == 0) "all items" else (items[f.itemF]?.name ?: "Item #${f.itemF}")
-    return "$p  ·  $k  ·  $i"
+    val extra = listOf(f.country, f.plane).filter { it.isNotEmpty() }.joinToString("") { "  ·  $it" }
+    return "$p  ·  $k  ·  $i$extra"
 }
 
 /** Follows the phone's 12 or 24 hour setting (set from MainActivity). TCT is always 24 hours, as on Torn itself. */

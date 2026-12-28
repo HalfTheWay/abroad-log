@@ -73,16 +73,12 @@ fun writeReport(out: OutputStream, v: UI, deps: List<Dep>) {
     fun areaName(a: Int) = v.areas[a] ?: "Area $a"
     val flights = ArrayList<Flight>()
     deps.forEachIndexed { i, d ->
-        if (d.origin == 1 && d.dest > 1 && d.dur > 0 && d.ts >= range.first && d.ts < range.second) {
+        val chosen = (v.filt.country.isEmpty() || areaName(d.dest) == v.filt.country) &&
+            (v.filt.plane.isEmpty() || planeName(d, areaName(d.dest)) == v.filt.plane)
+        if (chosen && d.origin == 1 && d.dest > 1 && d.dur > 0 && d.ts >= range.first && d.ts < range.second) {
             val back = deps.getOrNull(i + 1)?.takeIf { it.origin == d.dest }?.dur ?: 0L
             val name = areaName(d.dest)
-            val guess = Torn.plane(Trip(name, null, d.ts, d.ts + d.dur, 0L))
-            val plane = when (d.method) {
-                "standard" -> "Standard"
-                "business" -> "Business Class"
-                "personal" -> if (guess.startsWith("Airstrip") || guess.startsWith("Private")) guess else "Airstrip or Private"
-                else -> guess
-            }
+            val plane = planeName(d, name).ifEmpty { "Unknown" }
             flights.add(Flight(name, dayKey(d.ts, v.tct), d.dur + back, plane))
         }
     }
