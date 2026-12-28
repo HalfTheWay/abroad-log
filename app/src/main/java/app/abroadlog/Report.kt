@@ -76,7 +76,13 @@ fun writeReport(out: OutputStream, v: UI, deps: List<Dep>) {
         if (d.origin == 1 && d.dest > 1 && d.dur > 0 && d.ts >= range.first && d.ts < range.second) {
             val back = deps.getOrNull(i + 1)?.takeIf { it.origin == d.dest }?.dur ?: 0L
             val name = areaName(d.dest)
-            val plane = Torn.plane(Trip(name, null, d.ts, d.ts + d.dur, 0L))
+            val guess = Torn.plane(Trip(name, null, d.ts, d.ts + d.dur, 0L))
+            val plane = when (d.method) {
+                "standard" -> "Standard"
+                "business" -> "Business Class"
+                "personal" -> if (guess.startsWith("Airstrip") || guess.startsWith("Private")) guess else "Airstrip or Private"
+                else -> guess
+            }
             flights.add(Flight(name, dayKey(d.ts, v.tct), d.dur + back, plane))
         }
     }

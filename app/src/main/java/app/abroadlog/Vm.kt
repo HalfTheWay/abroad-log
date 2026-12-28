@@ -27,6 +27,12 @@ fun parseItem(s: String): ItemInfo? {
 /** What the History and Summary tabs display for the current filter, computed off the main thread. */
 class FView(val rows: List<LogRow>, val blocks: List<Block>, val sum: Sum)
 
+/** Torn's area numbers, matched against flight times and country-only items in a full travel log. */
+private val AREA_NAMES = mapOf(
+    2 to "Mexico", 3 to "Hawaii", 4 to "South Africa", 5 to "Japan", 6 to "China", 7 to "Argentina",
+    8 to "Switzerland", 9 to "Canada", 10 to "United Kingdom", 11 to "UAE", 12 to "Cayman Islands"
+)
+
 data class UI(
     val key: String, val setup: Boolean, val snap: Snap?, val pulling: Boolean, val error: String?,
     val tct: Boolean, val motion: Boolean, val mins: Set<Int>, val notif: Boolean, val sched: Int,
@@ -120,8 +126,8 @@ class Vm(app: Application) : AndroidViewModel(app) {
         val ids = HashSet<Int>()
         for (r in hist.rows) if (r.area > 0) ids.add(r.area)
         for (v in hist.visits) ids.add(v.dest)
-        val out = HashMap<Int, String>()
-        for (a in ids) {
+        val out = HashMap(AREA_NAMES)
+        for (a in ids - AREA_NAMES.keys) {
             val n = st.str("area_$a", "")
             if (n.isNotEmpty()) out[a] = n
         }

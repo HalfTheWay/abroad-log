@@ -162,6 +162,8 @@ object Alerts {
 
     fun inFlight(c: Context) = prefs(c).getLong("arr", 0) > System.currentTimeMillis()
 
+    fun millisLeft(c: Context) = (prefs(c).getLong("arr", 0) - System.currentTimeMillis()).coerceAtLeast(0L)
+
     fun flightNotification(c: Context): android.app.Notification {
         val p = prefs(c)
         return countdown(c, p.getString("dest", "") ?: "", p.getString("body", "") ?: "", p.getLong("arr", 0)).build()
@@ -169,7 +171,7 @@ object Alerts {
 
     /** Starts the service and the one alarm that shuts it down after landing. */
     private fun keepAwake(c: Context, arrMs: Long) {
-        set(c, STOP_ID, arrMs + 5000, "", "", CH, clock = false)
+        set(c, STOP_ID, arrMs + 2000, "", "", CH)
         FlightService.start(c)
     }
 
@@ -254,6 +256,11 @@ class AlertReceiver : BroadcastReceiver() {
         // A held-back alert must not claim there is still time left.
         val arr = i.getLongExtra("arr", 0)
         val title = if (arr > 0 && System.currentTimeMillis() >= arr) "Landed: ${i.getStringExtra("d")}" else i.getStringExtra("t")
+        // The landing alert itself also ends the countdown.
+        if (arr > 0 && System.currentTimeMillis() >= arr - 1500) {
+            FlightService.stop(c)
+            NotificationManagerCompat.from(c).cancel(Alerts.LIVE_ID)
+        }
         val open = PendingIntent.getActivity(
             c, 0, Intent(c, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT

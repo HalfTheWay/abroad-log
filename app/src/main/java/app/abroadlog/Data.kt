@@ -165,10 +165,10 @@ class History(c: Context) {
             )
         }
 
-        fun packDep(d: Dep): JSONArray = JSONArray().put(d.ts).put(d.origin).put(d.dest).put(d.dur)
+        fun packDep(d: Dep): JSONArray = JSONArray().put(d.ts).put(d.origin).put(d.dest).put(d.dur).put(d.method)
 
         fun unpackDep(a: JSONArray?): Dep? =
-            if (a == null || a.length() < 4) null else Dep(a.optLong(0), a.optInt(1), a.optInt(2), a.optLong(3))
+            if (a == null || a.length() < 4) null else Dep(a.optLong(0), a.optInt(1), a.optInt(2), a.optLong(3), a.optString(4))
     }
 
     private fun rebuild() {

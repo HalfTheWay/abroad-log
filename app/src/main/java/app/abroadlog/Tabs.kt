@@ -502,13 +502,7 @@ fun SettingsTab(vm: Vm, u: UI) {
                 vm.changeKey()
             }
         }
-        Glass(gap = 4.dp) {
-            H2("Countries")
-            Text("Torn stores a number for each country. Names are learned when you fly out of Torn.", color = Mu)
-            if (u.areas.isEmpty()) Text("None learned yet.", color = Mu)
-            u.areas.entries.sortedBy { it.key }.forEach { KV("Area ${it.key}", it.value) }
-        }
-        Text("Abroad Log 3.0", color = Mu, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+        Text("Abroad Log 3.1", color = Mu, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
     }
     if (confirm) {
         AlertDialog(

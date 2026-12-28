@@ -23,7 +23,7 @@ data class LogRow(
     val id: String, val kind: Char, val ts: Long, val items: List<LItem>, val total: Long,
     val area: Int, val place: String, val extra: String
 )
-data class Dep(val ts: Long, val origin: Int, val dest: Int, val dur: Long)
+data class Dep(val ts: Long, val origin: Int, val dest: Int, val dur: Long, val method: String = "")
 data class ItemInfo(val name: String, val market: Long, val at: Long)
 class Parsed(val rows: List<LogRow>, val deps: List<Dep>)
 data class Snap(
@@ -339,7 +339,7 @@ object Torn {
             when (e.optInt("log")) {
                 6000 -> {
                     val d = e.optJSONObject("data") ?: continue
-                    deps.add(Dep(e.optLong("timestamp"), d.optInt("origin"), d.optInt("destination"), d.optLong("duration")))
+                    deps.add(Dep(e.optLong("timestamp"), d.optInt("origin"), d.optInt("destination"), d.optLong("duration"), d.optString("travel_method")))
                 }
                 4201 -> rows.add(row(k, e, 'b'))
                 4211 -> rows.add(row(k, e, 's'))

@@ -6,6 +6,8 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.IBinder
 import android.provider.Settings
 import androidx.core.content.ContextCompat
@@ -15,6 +17,17 @@ import androidx.core.content.ContextCompat
  * so HyperOS cannot hold the landing alarm back until the app is opened again.
  */
 class FlightService : Service() {
+    private val handler = Handler(Looper.getMainLooper())
+    private val finish = Runnable {
+        stopForeground(Service.STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacks(finish)
+        super.onDestroy()
+    }
+
     override fun onBind(i: Intent?): IBinder? = null
 
     override fun onStartCommand(i: Intent?, flags: Int, startId: Int): Int {
@@ -28,10 +41,12 @@ class FlightService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        handler.removeCallbacks(finish)
         if (!Alerts.inFlight(this)) {
-            stopSelf()
+            finish.run()
             return START_NOT_STICKY
         }
+        handler.postDelayed(finish, Alerts.millisLeft(this) + 1000)
         return START_STICKY
     }
 
