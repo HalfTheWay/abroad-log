@@ -381,16 +381,14 @@ fun SummaryTab(vm: Vm, u: UI) {
             Glass { Note(if (u.rows.isEmpty()) "No transactions yet." else "Nothing matches this filter. Tap Change filter and pick a longer period.") }
         } else {
             Glass {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.weight(1f)) { H2("Totals") }
-                    Btn("Export Excel") { xlsx.launch("torn-travel-report.xlsx") }
-                }
+                H2("Totals")
                 if (s.bTx > 0) KV("Total spent", money(s.spent))
                 if (s.sTx > 0) KV("Total sold", money(s.sold))
                 if (s.bTx > 0) KV("Items bought", s.bq.toString())
                 if (s.sTx > 0) KV("Items sold", s.sq.toString())
                 KV("Transactions", (s.bTx + s.sTx).toString())
                 if (s.bq > 0) KV("Average price per item bought", money(s.spent / s.bq))
+                Btn("Export Excel", true, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) { xlsx.launch("torn-travel-report.xlsx") }
             }
             Glass(gap = 6.dp) {
                 H2("By item")
@@ -552,7 +550,7 @@ fun SettingsTab(vm: Vm, u: UI) {
                 vm.changeKey()
             }
         }
-        Text("Abroad Log 3.2", color = Mu, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+        Text("Abroad Log 3.3", color = Mu, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
     }
     if (confirm) {
         AlertDialog(

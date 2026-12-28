@@ -77,8 +77,10 @@ fun filtText(f: Filt, items: Map<Int, ItemInfo>): String {
     }
     val k = when (f.kind) { 'b' -> "Purchases only"; 's' -> "Sales only"; else -> "Buys and sells" }
     val i = if (f.itemF == 0) "all items" else (items[f.itemF]?.name ?: "Item #${f.itemF}")
-    val extra = listOf(f.country, f.plane).filter { it.isNotEmpty() }.joinToString("") { "  ·  $it" }
-    return "$p  ·  $k  ·  $i$extra"
+    // The space before a dot does not break, so a wrapped line never starts with one. Country and plane get their own line.
+    val dot = "\u00A0\u00A0·  "
+    val trip = listOf(f.country, f.plane).filter { it.isNotEmpty() }.joinToString(dot)
+    return "$p$dot$k$dot$i" + (if (trip.isEmpty()) "" else "\n$trip")
 }
 
 /** Follows the phone's 12 or 24 hour setting (set from MainActivity). TCT is always 24 hours, as on Torn itself. */

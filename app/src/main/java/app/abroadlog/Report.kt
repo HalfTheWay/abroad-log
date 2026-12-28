@@ -117,7 +117,7 @@ fun writeReport(out: OutputStream, v: UI, deps: List<Dep>) {
 
     val everything = buys.values.flatMap { m -> m.entries.map { it.key to it.value } }
     s.title("Travel Overall")
-    s.row(Cell(filtText(v.filt, v.items), 3))
+    s.row(Cell(filtText(v.filt, v.items).replace("\n", "  ·  "), 3))
     stats(flights, everything)
     val days = flights.map { it.day }.distinct().size
     s.row(Cell(days, 4), Cell(per(everything.sumOf { profit(it.first, it.second) }, days.toLong()), 5))
