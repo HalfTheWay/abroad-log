@@ -45,6 +45,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
 import java.time.ZoneOffset
 import kotlin.math.abs
 
@@ -388,7 +390,10 @@ fun SummaryTab(vm: Vm, u: UI) {
                 if (s.sTx > 0) KV("Items sold", s.sq.toString())
                 KV("Transactions", (s.bTx + s.sTx).toString())
                 if (s.bq > 0) KV("Average price per item bought", money(s.spent / s.bq))
-                Btn("Export Excel", true, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) { xlsx.launch("torn-travel-report.xlsx") }
+                Btn("Export Excel", true, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) { 
+                    // The name carries when the report was made, so older exports are not overwritten.
+                    xlsx.launch("torn-travel-report-" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd_HHmm")) + ".xlsx")
+                 }
             }
             Glass(gap = 6.dp) {
                 H2("By item")
@@ -550,7 +555,7 @@ fun SettingsTab(vm: Vm, u: UI) {
                 vm.changeKey()
             }
         }
-        Text("Abroad Log 3.3", color = Mu, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+        Text("Abroad Log 3.4", color = Mu, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
     }
     if (confirm) {
         AlertDialog(
