@@ -32,6 +32,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) Splash.show = true
         syncClock()
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
@@ -42,6 +43,8 @@ class MainActivity : ComponentActivity() {
         // While the app is on screen it refreshes every 30 s (longer after failures). When closed, PollWorker takes over.
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
+                // Coming back (for example after unpausing the key in Torn) tries again at once.
+                vm.wake()
                 while (true) {
                     vm.refresh()
                     // Checked every few seconds, so leaving the always-on screen goes straight back to the short interval.

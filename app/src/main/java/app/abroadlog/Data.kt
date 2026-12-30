@@ -98,7 +98,7 @@ class Store(c: Context) {
 /** Pauses automatic requests after Torn rejects the key, so the IP does not get blocked for repeated key errors. */
 object Halt {
     private val SECS = mapOf(
-        2 to 31_536_000L, 8 to 600L, 9 to 1800L, 13 to 3600L, 14 to 3600L, 16 to 3600L, 18 to 3600L, 24 to 1800L
+        2 to 31_536_000L, 8 to 600L, 9 to 300L, 13 to 600L, 14 to 3600L, 16 to 3600L, 18 to 60L, 24 to 300L
     )
 
     fun set(st: Store, code: Int) {
@@ -107,11 +107,18 @@ object Halt {
         st.put("halt_until", System.currentTimeMillis() + s * 1000)
     }
 
+    /** Lifts a pause that may be over by now. A wrong key (2) and an IP block (8) stay. */
+    fun wake(st: Store) {
+        val c = st.lng("halt_code", 0).toInt()
+        if (c != 2 && c != 8) clear(st)
+    }
+
     fun clear(st: Store) { st.remove("halt_until"); st.remove("halt_code") }
     fun active(st: Store): Boolean = st.lng("halt_until", 0) > System.currentTimeMillis()
 
     fun text(st: Store): String = when (val c = st.lng("halt_code", 0).toInt()) {
         2 -> "Torn rejected the API key, so auto-refresh is paused. Change the key in Settings."
+        18 -> "The API key is paused in Torn. Unpause it and the app picks it up within a minute."
         16 -> "The key does not have enough access, so auto-refresh is paused. Make a new key."
         else -> "Torn is refusing requests for now (code $c), so auto-refresh is paused. It resumes by itself later."
     }

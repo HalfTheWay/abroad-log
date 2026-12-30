@@ -555,7 +555,7 @@ fun SettingsTab(vm: Vm, u: UI) {
                 vm.changeKey()
             }
         }
-        Text("Abroad Log 3.4", color = Mu, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+        Text("Abroad Log 3.5", color = Mu, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
     }
     if (confirm) {
         AlertDialog(

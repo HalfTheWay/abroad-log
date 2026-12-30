@@ -262,6 +262,20 @@ class Vm(app: Application) : AndroidViewModel(app) {
         ui.update { it.copy(alert = null) }
     }
 
+    fun wake() {
+        Halt.wake(st)
+        fails = 0
+    }
+
+    /** The "Try again" button: one request now, whatever the pause says. */
+    fun retry() {
+        dismissed = null
+        fails = 0
+        Halt.clear(st)
+        ui.update { it.copy(alert = null) }
+        kick()
+    }
+
     /** Returns true when the status was refreshed. */
     suspend fun refresh(auto: Boolean = true): Boolean {
         val k = ui.value.key
@@ -281,7 +295,7 @@ class Vm(app: Application) : AndroidViewModel(app) {
             val n = Alerts.plan(a, snap.trip, snap.trip?.let { Torn.plane(it) } ?: "", ui.value.mins)
             val am = areaMap()
             dismissed = null
-            ui.update { it.copy(snap = snap, error = null, notif = Alerts.enabled(a), sched = n, areas = am) }
+            ui.update { it.copy(snap = snap, error = null, alert = null, notif = Alerts.enabled(a), sched = n, areas = am) }
             startHistory(false)
             return true
         } catch (e: CancellationException) {

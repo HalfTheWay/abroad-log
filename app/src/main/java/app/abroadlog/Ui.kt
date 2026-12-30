@@ -110,6 +110,7 @@ fun Root(vm: Vm) {
     Box(Modifier.fillMaxSize()) {
         AppScreens(vm)
         AodHost(vm)
+        if (Splash.show) SplashScreen { Splash.show = false }
     }
 }
 
@@ -173,7 +174,7 @@ private fun AppScreens(vm: Vm) {
         ) {
             KeyOverlay(vm, u, reduce)
         }
-        ErrorBanner(u.alert, reduce, Modifier.align(Alignment.TopCenter)) { vm.closeAlert() }
+        ErrorBanner(u.alert, reduce, Modifier.align(Alignment.TopCenter), onRetry = { vm.retry() }) { vm.closeAlert() }
         if (pick != null) keep.pick = pick
         AnimatedVisibility(
             visible = pick != null,
@@ -548,9 +549,9 @@ fun Skeleton() {
     }
 }
 
-/** Looks like a push notification at the top of the screen, and only the cross removes it. */
+/** Looks like a push notification at the top of the screen. The cross or a working refresh removes it. */
 @Composable
-fun ErrorBanner(text: String?, reduce: Boolean, modifier: Modifier, onClose: () -> Unit) {
+fun ErrorBanner(text: String?, reduce: Boolean, modifier: Modifier, onRetry: () -> Unit, onClose: () -> Unit) {
     var last by remember { mutableStateOf("") }
     if (text != null) last = text
     AnimatedVisibility(
@@ -567,6 +568,10 @@ fun ErrorBanner(text: String?, reduce: Boolean, modifier: Modifier, onClose: () 
             Column(Modifier.weight(1f).padding(top = 6.dp)) {
                 Text("Refresh failed", color = Er, fontWeight = FontWeight.Bold)
                 Text(last, color = Tx, fontSize = 13.sp)
+                Box(
+                    Modifier.heightIn(min = 44.dp).clickable(onClick = onRetry),
+                    contentAlignment = Alignment.CenterStart
+                ) { Text("Try again", color = Ac, fontWeight = FontWeight.Bold) }
             }
             Box(
                 Modifier.size(44.dp).clickable(onClickLabel = "Close", onClick = onClose),
